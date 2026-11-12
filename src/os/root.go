@@ -440,9 +440,9 @@ func isValidRootFSPath(name string) bool {
 	if !fs.ValidPath(name) {
 		return false
 	}
-	if runtime.GOOS == "windows" {
+	if IsPathSeparator('\\') {
 		// fs.FS paths are /-separated.
-		// On Windows, reject the path if it contains any \ separators.
+		// Where \ is a separator too (Windows, Nocturne), reject the path if it contains any.
 		// Other forms of invalid path (for example, "NUL") are handled by
 		// Root's usual file lookup mechanisms.
 		if stringslite.IndexByte(name, '\\') >= 0 {

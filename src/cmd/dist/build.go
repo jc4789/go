@@ -102,6 +102,7 @@ var okgoos = []string{
 	"netbsd",
 	"openbsd",
 	"plan9",
+	"nocturne",
 	"windows",
 	"aix",
 }
@@ -1827,6 +1828,7 @@ var cgoEnabled = map[string]bool{
 	"plan9/386":       false,
 	"plan9/amd64":     false,
 	"plan9/arm":       false,
+	"nocturne/amd64":  false,
 	"solaris/amd64":   true,
 	"windows/386":     true,
 	"windows/amd64":   true,

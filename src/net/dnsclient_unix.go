@@ -436,12 +436,12 @@ func (conf *resolverConfig) tryUpdate(name string) {
 	conf.lastChecked = now
 
 	switch runtime.GOOS {
-	case "windows":
+	case "windows", "nocturne":
 		// There's no file on disk, so don't bother checking
 		// and failing.
 		//
-		// The Windows implementation of dnsReadConfig (called
-		// below) ignores the name.
+		// The Windows and Nocturne implementations of dnsReadConfig
+		// (called below) ignore the name.
 	default:
 		var mtime time.Time
 		if fi, err := os.Stat(name); err == nil {

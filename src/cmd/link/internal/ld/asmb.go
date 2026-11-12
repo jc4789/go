@@ -105,6 +105,10 @@ func asmb2(ctxt *Link) {
 	case objabi.Haix:
 		asmbXcoff(ctxt)
 
+	// Nocturne
+	case objabi.Hnocturne:
+		asmbImage(ctxt)
+
 	// Elf
 	case objabi.Hdragonfly,
 		objabi.Hfreebsd,

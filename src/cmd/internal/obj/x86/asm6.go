@@ -2564,6 +2564,7 @@ func prefixof(ctxt *obj.Link, a *obj.Addr) int {
 				objabi.Hfreebsd,
 				objabi.Hnetbsd,
 				objabi.Hopenbsd,
+				objabi.Hnocturne,
 				objabi.Hsolaris:
 				return 0x64 // FS
 

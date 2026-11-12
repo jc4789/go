@@ -49,6 +49,7 @@ const (
 	Hwasip1
 	Hwindows
 	Haix
+	Hnocturne
 )
 
 func (h *HeadType) Set(s string) error {
@@ -65,6 +66,8 @@ func (h *HeadType) Set(s string) error {
 		*h = Hjs
 	case "linux", "android":
 		*h = Hlinux
+	case "nocturne":
+		*h = Hnocturne
 	case "netbsd":
 		*h = Hnetbsd
 	case "openbsd":
@@ -97,6 +100,8 @@ func (h HeadType) String() string {
 		return "js"
 	case Hlinux:
 		return "linux"
+	case Hnocturne:
+		return "nocturne"
 	case Hnetbsd:
 		return "netbsd"
 	case Hopenbsd:

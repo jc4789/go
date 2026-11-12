@@ -18,6 +18,7 @@ const IsJs = 0
 const IsLinux = 1
 const IsNacl = 0
 const IsNetbsd = 0
+const IsNocturne = 0
 const IsOpenbsd = 0
 const IsPlan9 = 0
 const IsSolaris = 0

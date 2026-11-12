@@ -8,7 +8,6 @@ import (
 	"errors"
 	"internal/filepathlite"
 	"os"
-	"runtime"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -16,6 +15,11 @@ import (
 
 // ErrBadPattern indicates a pattern was malformed.
 var ErrBadPattern = errors.New("syntax error in pattern")
+
+// escapes reports whether '\\' escapes the character after it in a pattern:
+// where it is not a separator (on Windows and Nocturne it is one, and their
+// paths may begin with a drive).
+const escapes = Separator != '\\'
 
 // Match reports whether name matches the shell file name pattern.
 // The pattern syntax is:
@@ -100,7 +104,7 @@ func scanChunk(pattern string) (star bool, chunk, rest string) {
 		switch pattern[i] {
 		case '\\':
 			// error check handled in matchChunk: bad pattern.
-			if runtime.GOOS != "windows" && i+1 < len(pattern) {
+			if escapes && i+1 < len(pattern) {
 				i++
 			}
 		case '[':
@@ -174,7 +178,7 @@ func matchChunk(chunk, s string) (rest string, ok bool, err error) {
 			chunk = chunk[1:]
 
 		case '\\':
-			if runtime.GOOS != "windows" {
+			if escapes {
 				chunk = chunk[1:]
 				if len(chunk) == 0 {
 					return "", false, ErrBadPattern
@@ -202,7 +206,7 @@ func getEsc(chunk string) (r rune, nchunk string, err error) {
 		err = ErrBadPattern
 		return
 	}
-	if chunk[0] == '\\' && runtime.GOOS != "windows" {
+	if chunk[0] == '\\' && escapes {
 		chunk = chunk[1:]
 		if len(chunk) == 0 {
 			err = ErrBadPattern
@@ -252,7 +256,7 @@ func globWithLimit(pattern string, depth int) (matches []string, err error) {
 
 	dir, file := Split(pattern)
 	volumeLen := 0
-	if runtime.GOOS == "windows" {
+	if !escapes {
 		volumeLen, dir = cleanGlobPathWindows(dir)
 	} else {
 		dir = cleanGlobPath(dir)
@@ -351,7 +355,7 @@ func glob(dir, pattern string, matches []string) (m []string, e error) {
 // recognized by Match.
 func hasMeta(path string) bool {
 	magicChars := `*?[`
-	if runtime.GOOS != "windows" {
+	if escapes {
 		magicChars = `*?[\`
 	}
 	return strings.ContainsAny(path, magicChars)

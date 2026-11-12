@@ -1,0 +1,13 @@
+// Copyright 2026 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package sysrand
+
+import "syscall"
+
+// read fills b from the system's entropy (SYS_RANDOM), which fills the
+// whole buffer or fails.
+func read(b []byte) error {
+	return syscall.Random(b)
+}

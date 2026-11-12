@@ -598,6 +598,11 @@ func mallocinit() {
 		}
 
 		for i := 0x7f; i >= 0; i-- {
+			if GOOS == "nocturne" {
+				// Nocturne chooses the address of every reservation,
+				// so no hint can be honored.
+				break
+			}
 			var p uintptr
 			switch {
 			case raceenabled && GOARCH == "riscv64" && vmaSize == 39:

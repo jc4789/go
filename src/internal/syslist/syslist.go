@@ -27,6 +27,7 @@ var KnownOS = map[string]bool{
 	"linux":     true,
 	"nacl":      true,
 	"netbsd":    true,
+	"nocturne":  true,
 	"openbsd":   true,
 	"plan9":     true,
 	"solaris":   true,
