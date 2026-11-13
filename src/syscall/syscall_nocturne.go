@@ -41,13 +41,13 @@ const (
 	SYS_DOCUMENT_APPEND    = 138
 	SYS_DOCUMENT_COMMIT    = 187
 	SYS_DOCUMENT_INFO      = 188
-	SYS_ENTRY_INFO_SIZED   = 190
+	SYS_ENTRY_INFO         = 190
 	SYS_ENTRY_REMOVE       = 140
 	SYS_ENTRY_MOVE         = 141
 	SYS_ENTRY_SET_MODIFIED = 198
 	SYS_ENTRY_REPLACE      = 189
 	SYS_FOLDER_CREATE      = 142
-	SYS_FOLDER_LIST_SIZED  = 191
+	SYS_FOLDER_LIST        = 191
 	SYS_CHANNEL_PAIR       = 144
 	SYS_CHANNEL_SEND       = 145
 	SYS_CHANNEL_RECEIVE    = 146
@@ -642,7 +642,7 @@ func EntryInfo(path string, out *Entry) error {
 	if err != nil {
 		return err
 	}
-	_, e := Syscall(SYS_ENTRY_INFO_SIZED, uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(out)), unsafe.Sizeof(*out), 0, 0)
+	_, e := Syscall(SYS_ENTRY_INFO, uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(out)), unsafe.Sizeof(*out), 0, 0)
 	return errnoErr(e)
 }
 
@@ -716,7 +716,7 @@ func FolderList(path string, out []Entry, start int) (int, error) {
 	if len(out) > 0 {
 		first = uintptr(unsafe.Pointer(&out[0]))
 	}
-	r, e := Syscall(SYS_FOLDER_LIST_SIZED, uintptr(unsafe.Pointer(p)), first, uintptr(len(out)), uintptr(start), unsafe.Sizeof(Entry{}))
+	r, e := Syscall(SYS_FOLDER_LIST, uintptr(unsafe.Pointer(p)), first, uintptr(len(out)), uintptr(start), unsafe.Sizeof(Entry{}))
 	return int(r), errnoErr(e)
 }
 
