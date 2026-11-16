@@ -27,7 +27,7 @@ const (
 	imageRun           = 4
 	imageNoteProgram   = 1
 	imageNoteBytes     = 8
-	imageABIGeneration = 20
+	imageABIGeneration = 21
 	imageABIEntrySlots = 485
 	imagePage          = 4096
 )
