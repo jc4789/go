@@ -99,7 +99,7 @@ TEXT runtime·osyield(SB),NOSPLIT,$0
 // set tls base to DI
 // The FS base belongs to the thread, which writes it itself.
 TEXT runtime·settls(SB),NOSPLIT,$0
-	ADDQ	$8, DI	// ELF wants to use -8(FS)
+	ADDQ	$8, DI	// g は -8(FS)（cmd/link の Tlsoffset）
 	WRFSBASEQ	DI
 	RET
 

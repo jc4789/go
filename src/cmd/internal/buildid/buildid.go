@@ -1,4 +1,5 @@
 // Copyright 2017 The Go Authors. All rights reserved.
+// Copyright 2026 Nocturne contributors.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
@@ -275,6 +276,7 @@ func readBinary(name string, f *os.File) (id string, err error) {
 	//
 	//	Plan 9: 0x20
 	//	Windows: 0x600
+	//	Nocturne (.NOS): 0x2000
 	//
 	data := make([]byte, readSize)
 	_, err = io.ReadFull(f, data)

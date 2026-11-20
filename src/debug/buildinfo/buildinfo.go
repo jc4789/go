@@ -20,6 +20,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"internal/nos"
 	"internal/saferio"
 	"internal/xcoff"
 	"io"
@@ -159,6 +160,12 @@ func readRawBuildInfo(r io.ReaderAt) (vers, mod string, err error) {
 			return "", "", errUnrecognizedFormat
 		}
 		x = &plan9objExe{f}
+	case bytes.HasPrefix(ident, nos.Magic[:]):
+		images, err := nos.Images(r)
+		if err != nil || len(images) == 0 {
+			return "", "", errUnrecognizedFormat
+		}
+		x = &nosExe{images[0]}
 	default:
 		return "", "", errUnrecognizedFormat
 	}
@@ -584,4 +591,27 @@ func (x *plan9objExe) DataReader(addr uint64) (io.ReaderAt, error) {
 		}
 	}
 	return nil, errors.New("address not mapped")
+}
+
+// nosExe は、.NOS のイメージ（Nocturne の common/nos.h）の exe。組みの情報は最初の DATA のリージョンの先頭にある
+// （cmd/link は .go.buildinfo を Segdata の最初に置く）。アドレスはイメージのベースからのオフセット。
+type nosExe struct {
+	v *nos.View
+}
+
+func (x *nosExe) DataStart() (uint64, uint64) {
+	for _, r := range x.v.Regions {
+		if r.Kind == nos.RegionData {
+			return r.Address, r.FileBytes
+		}
+	}
+	return 0, 0
+}
+
+func (x *nosExe) DataReader(addr uint64) (io.ReaderAt, error) {
+	r, err := x.v.Data(addr)
+	if err != nil {
+		return nil, err
+	}
+	return r, nil
 }

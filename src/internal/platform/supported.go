@@ -1,4 +1,5 @@
 // Copyright 2018 The Go Authors. All rights reserved.
+// Copyright 2026 Nocturne contributors.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
@@ -183,6 +184,7 @@ func BuildModeSupported(compiler, buildmode, goos, goarch string) bool {
 		case "linux/386", "linux/amd64", "linux/arm", "linux/arm64", "linux/loong64", "linux/ppc64", "linux/ppc64le", "linux/riscv64", "linux/s390x",
 			"android/amd64", "android/arm", "android/arm64", "android/386",
 			"freebsd/amd64",
+			"nocturne/amd64",
 			"darwin/amd64", "darwin/arm64",
 			"ios/amd64", "ios/arm64",
 			"aix/ppc64",
@@ -219,6 +221,7 @@ func InternalLinkPIESupported(goos, goarch string) bool {
 	case "android/arm64",
 		"darwin/amd64", "darwin/arm64",
 		"linux/amd64", "linux/arm64", "linux/loong64", "linux/ppc64", "linux/ppc64le", "linux/s390x",
+		"nocturne/amd64",
 		"windows/386", "windows/amd64", "windows/arm64":
 		return true
 	}
@@ -230,7 +233,7 @@ func InternalLinkPIESupported(goos, goarch string) bool {
 // so force the caller to pass that in to centralize that choice.
 func DefaultPIE(goos, goarch string, isRace bool) bool {
 	switch goos {
-	case "android", "ios":
+	case "android", "ios", "nocturne":
 		return true
 	case "windows":
 		if isRace {
@@ -249,7 +252,7 @@ func DefaultPIE(goos, goarch string, isRace bool) bool {
 // symbols on goos/goarch.
 func ExecutableHasDWARF(goos, goarch string) bool {
 	switch goos {
-	case "plan9", "ios":
+	case "plan9", "ios", "nocturne":
 		return false
 	}
 	return true

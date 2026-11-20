@@ -10,6 +10,7 @@
 //	Portions Copyright © 2005-2007 C H Forsyth (forsyth@terzarima.net)
 //	Revisions Copyright © 2000-2007 Lucent Technologies Inc. and others
 //	Portions Copyright © 2009 The Go Authors. All rights reserved.
+//	Copyright 2026 Nocturne contributors.
 //
 // Permission is hereby granted, free of charge, to any person obtaining a copy
 // of this software and associated documentation files (the "Software"), to deal
@@ -320,7 +321,7 @@ func (st *relocSymState) relocsym(s loader.Sym, P []byte) {
 				// related to the fact that our own TLS storage happens
 				// to take up 8 bytes.
 				o = 8 + ldr.SymValue(rs)
-			} else if target.IsElf() || target.IsPlan9() || target.IsDarwin() {
+			} else if target.IsElf() || target.IsPlan9() || target.IsDarwin() || target.IsNocturne() {
 				o = int64(syms.Tlsoffset) + r.Add()
 			} else if target.IsWindows() {
 				o = r.Add()
@@ -995,7 +996,8 @@ func dynrelocsym(ctxt *Link, s loader.Sym) {
 }
 
 func (state *dodataState) dynreloc(ctxt *Link) {
-	if ctxt.HeadType == objabi.Hwindows {
+	// Nocturne のイメージのベースリロケーションは、書く時に R_ADDR から作る（nos.go）。
+	if ctxt.HeadType == objabi.Hwindows || ctxt.HeadType == objabi.Hnocturne {
 		return
 	}
 	// -d suppresses dynamic loader format, so we may as well not
@@ -2119,7 +2121,7 @@ func (state *dodataState) allocateDataSections(ctxt *Link) {
 	var segro *sym.Segment
 	if ctxt.IsELF && ctxt.LinkMode == LinkInternal {
 		segro = &Segrodata
-	} else if ctxt.HeadType == objabi.Hwindows {
+	} else if ctxt.HeadType == objabi.Hwindows || ctxt.HeadType == objabi.Hnocturne {
 		segro = &Segrodata
 	} else {
 		segro = &Segtext

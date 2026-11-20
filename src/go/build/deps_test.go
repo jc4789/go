@@ -1,4 +1,5 @@
 // Copyright 2022 The Go Authors. All rights reserved.
+// Copyright 2026 Nocturne contributors.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
@@ -336,7 +337,7 @@ var depsRules = `
 	FMT, encoding/binary, compress/zlib, internal/saferio, internal/zstd, sort
 	< runtime/debug
 	< debug/dwarf
-	< debug/elf, debug/gosym, debug/macho, debug/pe, debug/plan9obj, internal/xcoff
+	< debug/elf, debug/gosym, debug/macho, debug/pe, debug/plan9obj, internal/nos, internal/xcoff
 	< debug/buildinfo
 	< DEBUG;
 

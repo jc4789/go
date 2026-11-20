@@ -7,15 +7,10 @@ package os
 
 import "syscall"
 
-// executable finds the program by its first argument, as Nocturne's
-// launchers do (syscall.FindProgram).
+// executable は、カーネルが起動の時に渡す、走っているプログラムの文書の完全なパス（syscall.Program）。
 func executable() (string, error) {
-	if len(Args) == 0 || Args[0] == "" {
-		return "", ErrNotExist
+	if program := syscall.Program(); program != "" {
+		return program, nil
 	}
-	full, err := syscall.FindProgram(Args[0])
-	if err != nil {
-		return "", ErrNotExist
-	}
-	return full, nil
+	return "", ErrNotExist
 }

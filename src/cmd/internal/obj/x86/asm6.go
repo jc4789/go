@@ -3557,7 +3557,7 @@ func vaddr(ctxt *obj.Link, p *obj.Prog, a *obj.Addr, r *obj.Reloc) int64 {
 			log.Fatalf("reloc")
 		}
 
-		if !ctxt.Flag_shared || isAndroid || ctxt.Headtype == objabi.Hdarwin {
+		if !ctxt.Flag_shared || isAndroid || ctxt.Headtype == objabi.Hdarwin || ctxt.Headtype == objabi.Hnocturne {
 			r.Type = objabi.R_TLS_LE
 			r.Siz = 4
 			r.Off = -1 // caller must fill in

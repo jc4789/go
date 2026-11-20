@@ -1,4 +1,5 @@
 // Copyright 2017 The Go Authors. All rights reserved.
+// Copyright 2026 Nocturne contributors.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
@@ -269,6 +270,11 @@ func buildModeInit() {
 	case "exe":
 		pkgsFilter = pkgsMain
 		ldBuildmode = "exe"
+		// Nocturne のプログラムは全部、ベースを乱数で選ぶ PIE のイメージ（リンカーの BuildMode.Set）なので、
+		// コードも PIE の形で組む。
+		if cfg.Goos == "nocturne" && !gccgo {
+			codegenArg = "-shared"
+		}
 		// Set the pkgsFilter to oneMainPkg if the user passed a specific binary output
 		// and is using buildmode=exe for a better error message.
 		// See issue #20017.

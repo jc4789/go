@@ -49,41 +49,57 @@ const (
 //go:noescape
 func syscall5(n, a1, a2, a3, a4, a5 uintptr) int64
 
-// nocturneEntry is where this process's entry image is: every call to the
-// system is a call to a slot of it (common/abi.h of Nocturne). Assembly in
-// this package and in package syscall reads it.
+// nocturneEntry は、このプロセスの入口の像の番地（struct n_start の entry）。システムの呼出しは全部、その溝
+// （common/abi.h）の呼出し。この package と package syscall のアセンブリーが読む。
 //
 //go:linkname nocturneEntry
 var nocturneEntry uintptr
 
-// The first instruction of a new thread (sys_nocturne_amd64.s).
+// 新しいスレッドの最初の命令（sys_nocturne_amd64.s）。
 func tstart_nocturne()
 
-// nocturneStart is the kernel's struct n_start, recorded by
-// _rt0_amd64_nocturne. It lives in the program's first stack.
+// nocturneStart は、カーネルが入口の第三引数で渡す struct n_start（common/abi.h）。_rt0_amd64_nocturne が記録し、
+// プログラムの最初のスタックにある。
 var nocturneStart *struct {
-	entry       uintptr
-	environment **byte
-	folder      *byte
-	program     *byte
-	input       int32  // the app's input stream; -1: none
-	output      int32  // its output stream; -1: none
-	log         int32  // its log stream; -1: none
-	terminal    uint32 // which of them reach a terminal (_N_STREAM_*)
-	interrupts  int32  // its Ctrl+C channel; -1: none
+	entry       uintptr       // 入口の像の番地
+	image       nocturneImage // このプログラムのイメージ
+	environment **byte        // NULL で終わる
+	folder      *byte         // 完全なパスか NULL
+	program     *byte         // 走っているプログラムの文書の完全なパス
+	input       int32         // このアプリの入力の流れ。-1 は無い
+	output      int32         // 出力の流れ。-1 は無い
+	log         int32         // 記録の流れ。-1 は無い
+	terminal    uint32        // 端末へつながる流れ（N_STREAM_*）
+	interrupts  int32         // Ctrl+C の知らせを受ける channel。-1 は無い
 	reserved    uint32
 }
 
-// The launch's folder, the app's input, output and log streams (-1: none)
-// and which of them reach a terminal (N_STREAM_*), for package syscall.
+// nocturneImage は struct n_image（common/abi.h）：カーネルがマップしたイメージ。番地は全部マップした先の番地。
+// Go のプログラムは init、fini、TLS、アンワインドの表を持たない（それぞれ 0）。
+type nocturneImage struct {
+	base, span, entry   uintptr
+	init, fini, tls     nocturneImageRange
+	tlsBytes, tlsAlign  uint64
+	unwindIndex, unwind nocturneImageRange
+}
+
+type nocturneImageRange struct {
+	address, bytes uintptr
+}
+
+// 起動の欄を package syscall へ：作業フォルダー、走っているプログラムの完全なパス、このアプリの入力・出力・記録の
+// 流れ（-1 は無い）と、端末へつながる流れ（N_STREAM_*）。
 //
 //go:linkname syscall_runtime_start syscall.runtime_start
-func syscall_runtime_start() (folder string, streams [3]int32, terminal uint32) {
+func syscall_runtime_start() (folder, program string, streams [3]int32, terminal uint32) {
 	s := nocturneStart
 	if s.folder != nil {
 		folder = gostring(s.folder)
 	}
-	return folder, [3]int32{s.input, s.output, s.log}, s.terminal
+	if s.program != nil {
+		program = gostring(s.program)
+	}
+	return folder, program, [3]int32{s.input, s.output, s.log}, s.terminal
 }
 
 type mOS struct {

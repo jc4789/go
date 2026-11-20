@@ -1,4 +1,5 @@
 // Copyright 2020 The Go Authors. All rights reserved.
+// Copyright 2026 Nocturne contributors.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
@@ -74,7 +75,7 @@ func (t *Target) IsDynlinkingGo() bool {
 func (t *Target) UseRelro() bool {
 	switch t.BuildMode {
 	case BuildModeCArchive, BuildModeCShared, BuildModeShared, BuildModePIE, BuildModePlugin:
-		return t.IsELF || t.HeadType == objabi.Haix || t.HeadType == objabi.Hdarwin
+		return t.IsELF || t.HeadType == objabi.Haix || t.HeadType == objabi.Hdarwin || t.HeadType == objabi.Hnocturne
 	default:
 		if t.HeadType == objabi.Hdarwin && t.IsARM64() {
 			// On darwin/ARM64, everything is PIE.
@@ -179,6 +180,11 @@ func (t *Target) IsOpenbsd() bool {
 func (t *Target) IsFreebsd() bool {
 	t.mustSetHeadType()
 	return t.HeadType == objabi.Hfreebsd
+}
+
+func (t *Target) IsNocturne() bool {
+	t.mustSetHeadType()
+	return t.HeadType == objabi.Hnocturne
 }
 
 func (t *Target) mustSetHeadType() {

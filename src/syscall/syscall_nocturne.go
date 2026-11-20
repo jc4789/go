@@ -491,10 +491,15 @@ func Chdir(path string) error {
 	return nil
 }
 
-// The fields of the launch, which the runtime holds: the folder, the
-// app's input, output and log streams (-1: none) and which of them reach a
-// terminal (STREAM_*).
-func runtime_start() (folder string, streams [3]int32, terminal uint32)
+// 起動の欄（runtime が持つ）：作業フォルダー、走っているプログラムの文書の完全なパス、このアプリの入力・出力・記録の
+// 流れ（-1 は無い）と、端末へつながる流れ（STREAM_*）。
+func runtime_start() (folder, program string, streams [3]int32, terminal uint32)
+
+// Program は、走っているプログラムの文書の完全なパス（カーネルが起動の時に渡す）。
+func Program() string {
+	_, program, _, _ := runtime_start()
+	return program
+}
 
 var (
 	folderLock sync.RWMutex
@@ -507,7 +512,7 @@ func Folder() string {
 	folder := folderNow
 	folderLock.RUnlock()
 	if folder == "" {
-		folder, _, _ = runtime_start()
+		folder, _, _, _ = runtime_start()
 	}
 	if folder == "" {
 		folder = UserFolder()
@@ -844,7 +849,7 @@ const (
 // output, log) reach this app's terminal: those that are this app's own
 // streams that reach it.
 func terminalStreams(given [3]int32) uint32 {
-	_, own, terminal := runtime_start()
+	_, _, own, terminal := runtime_start()
 	var bits uint32
 	for i, h := range given {
 		if h < 0 {
@@ -890,7 +895,7 @@ func AppLaunch(path string, args, env []string, streams [3]int, handles []int, f
 	if err != nil {
 		return -1, err
 	}
-	here, _, _ := runtime_start()
+	here, _, _, _ := runtime_start()
 	folderLock.RLock()
 	if folder == "" {
 		folder = folderNow
@@ -1212,7 +1217,7 @@ var (
 )
 
 func startStream(i int) int {
-	_, streams, _ := runtime_start()
+	_, _, streams, _ := runtime_start()
 	return int(streams[i])
 }
 

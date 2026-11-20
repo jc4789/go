@@ -79,11 +79,15 @@ func (ctxt *Link) computeTLSOffset() {
 	case objabi.Hplan9, objabi.Hwindows, objabi.Hjs, objabi.Hwasip1, objabi.Haix:
 		break
 
+	case objabi.Hnocturne:
+		// Nocturne：プログラムの TLS は FS の基底のすぐ下にあり、コードは FS からの決まった差で読む（common/abi.h の
+		// struct n_thread_block）。Go の runtime の settls は FS を m.tls の 8 byte 先に置くので、g は -8(FS)。
+		ctxt.Tlsoffset = -1 * ctxt.Arch.PtrSize
+
 	case objabi.Hlinux,
 		objabi.Hfreebsd,
 		objabi.Hnetbsd,
 		objabi.Hopenbsd,
-		objabi.Hnocturne,
 		objabi.Hdragonfly,
 		objabi.Hsolaris:
 		/*
