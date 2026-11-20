@@ -421,16 +421,15 @@ func FullPath(name string) string {
 	return string(out)
 }
 
-// FindProgram returns a program's complete path, as the C library's
-// find_program does: a bare name ("ls") is looked for in FOLDER_SYSTEM,
-// then in each folder of FOLDER_PROGRAMS; any other name is completed.
+// FindProgram は、プログラムの完全なパスを返す（C ライブラリーの find_program と同じ）：名前だけ（"ls"）なら
+// FOLDER_SYSTEM で、次に FOLDER_PROGRAMS の各フォルダーで探し、ほかの名前は完全なパスにする。どこでも、その名前の
+// 文書が無く、名前が .NOS で終わらなければ、.NOS を足した名前の文書を探す。
 func FindProgram(name string) (string, error) {
 	if name == "" || bytealg.IndexByteString(name, '\\') >= 0 || bytealg.IndexByteString(name, '/') >= 0 ||
 		bytealg.IndexByteString(name, ':') >= 0 {
-		full := FullPath(name)
-		return full, isProgram(full)
+		return programDocument(FullPath(name))
 	}
-	if full := FOLDER_SYSTEM + `\` + name; isProgram(full) == nil {
+	if full, err := programDocument(FOLDER_SYSTEM + `\` + name); err == nil {
 		return full, nil
 	}
 	var apps [64]Entry
@@ -443,7 +442,7 @@ func FindProgram(name string) (string, error) {
 			if apps[i].Kind != KIND_FOLDER {
 				continue
 			}
-			if full := FOLDER_PROGRAMS + `\` + apps[i].EntryName() + `\` + name; isProgram(full) == nil {
+			if full, err := programDocument(FOLDER_PROGRAMS + `\` + apps[i].EntryName() + `\` + name); err == nil {
 				return full, nil
 			}
 		}
@@ -454,7 +453,22 @@ func FindProgram(name string) (string, error) {
 	}
 }
 
-// isProgram reports why there is no program at the complete path, or nil.
+// programDocument は、完全なパス full の文書か、それが無く名前が .NOS で終わらなければ、.NOS を足したパスの文書。
+func programDocument(full string) (string, error) {
+	err := isProgram(full)
+	if err == nil {
+		return full, nil
+	}
+	if n := len(full); n >= 4 && full[n-4] == '.' && full[n-3]|0x20 == 'n' && full[n-2]|0x20 == 'o' && full[n-1]|0x20 == 's' {
+		return "", err
+	}
+	if isProgram(full+".NOS") == nil {
+		return full + ".NOS", nil
+	}
+	return "", err
+}
+
+// isProgram は、完全なパスにプログラムの文書が無いわけ。あれば nil。
 func isProgram(full string) error {
 	var e Entry
 	if err := EntryInfo(full, &e); err != nil {
