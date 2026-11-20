@@ -159,12 +159,6 @@ func readRawBuildInfo(r io.ReaderAt) (vers, mod string, err error) {
 			return "", "", errUnrecognizedFormat
 		}
 		x = &plan9objExe{f}
-	case bytes.HasPrefix(ident, []byte("NOCTURNE")):
-		f, err := newNocturneImage(r)
-		if err != nil {
-			return "", "", errUnrecognizedFormat
-		}
-		x = f
 	default:
 		return "", "", errUnrecognizedFormat
 	}
@@ -587,73 +581,6 @@ func (x *plan9objExe) DataReader(addr uint64) (io.ReaderAt, error) {
 		if uint64(sect.Offset) <= addr && addr <= uint64(sect.Offset+sect.Size-1) {
 			remaining := uint64(sect.Offset+sect.Size) - addr
 			return io.NewSectionReader(sect, int64(addr-uint64(sect.Offset)), int64(remaining)), nil
-		}
-	}
-	return nil, errors.New("address not mapped")
-}
-
-// nocturneImage is the Nocturne image (common/image_format.h of Nocturne)
-// implementation of the exe interface: a head, a table of sections at
-// addresses from the image's base, and their contents in the file. The build
-// information is at the start of the first writable section.
-type nocturneImage struct {
-	r        io.ReaderAt
-	base     uint64
-	sections []nocturneImageSection
-}
-
-type nocturneImageSection struct {
-	address, fileOffset, fileBytes uint64
-	access                         uint32
-}
-
-const (
-	nocturneImageHeadBytes    = 128
-	nocturneImageSectionBytes = 40
-	nocturneImageWrite        = 2
-)
-
-func newNocturneImage(r io.ReaderAt) (*nocturneImage, error) {
-	head, err := saferio.ReadDataAt(r, nocturneImageHeadBytes, 0)
-	if err != nil {
-		return nil, err
-	}
-	le := binary.LittleEndian
-	if le.Uint32(head[12:]) != nocturneImageHeadBytes {
-		return nil, errUnrecognizedFormat
-	}
-	offset, count := le.Uint32(head[56:]), le.Uint32(head[60:])
-	table, err := saferio.ReadDataAt(r, uint64(count)*nocturneImageSectionBytes, int64(offset))
-	if err != nil {
-		return nil, err
-	}
-	x := &nocturneImage{r: r, base: le.Uint64(head[24:])}
-	for i := range count {
-		s := table[i*nocturneImageSectionBytes:]
-		x.sections = append(x.sections, nocturneImageSection{
-			address:    le.Uint64(s[0:]),
-			fileOffset: le.Uint64(s[16:]),
-			fileBytes:  le.Uint64(s[24:]),
-			access:     le.Uint32(s[32:]),
-		})
-	}
-	return x, nil
-}
-
-func (x *nocturneImage) DataStart() (uint64, uint64) {
-	for _, s := range x.sections {
-		if s.access&nocturneImageWrite != 0 && s.fileBytes != 0 {
-			return x.base + s.address, s.fileBytes
-		}
-	}
-	return 0, 0
-}
-
-func (x *nocturneImage) DataReader(addr uint64) (io.ReaderAt, error) {
-	for _, s := range x.sections {
-		start := x.base + s.address
-		if start <= addr && addr-start < s.fileBytes {
-			return io.NewSectionReader(x.r, int64(s.fileOffset+addr-start), int64(s.fileBytes-(addr-start))), nil
 		}
 	}
 	return nil, errors.New("address not mapped")

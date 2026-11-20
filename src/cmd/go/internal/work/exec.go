@@ -2167,7 +2167,6 @@ var objectMagic = [][]byte{
 	{0x00, 0x61, 0x73, 0x6D},                  // WASM
 	{0x01, 0xDF},                              // XCOFF 32bit
 	{0x01, 0xF7},                              // XCOFF 64bit
-	{'N', 'O', 'C', 'T', 'U', 'R', 'N', 'E'},  // Nocturne image (common/image_format.h of Nocturne)
 }
 
 func isObject(s string) bool {
