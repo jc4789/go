@@ -20,8 +20,8 @@
 #define SYS_YIELD		28
 #define SYS_THREAD_EXIT		47
 #define SYS_THREAD_ID		50
-#define N_ENTRY_CLOCK_MONOTONIC	480
-#define N_ENTRY_CLOCK_WALL	482
+#define N_ENTRY_CLOCK_MONOTONIC	496
+#define N_ENTRY_CLOCK_WALL	498
 
 // The address of a slot, into a register.
 #define SLOT(n, reg) \

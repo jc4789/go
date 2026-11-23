@@ -67,7 +67,6 @@ const (
 	KIND_DOCUMENT = 1
 	KIND_FOLDER   = 2
 	KIND_CHANNEL  = 3
-	KIND_WINDOW   = 4
 	KIND_SHARED   = 5
 	KIND_APP      = 6
 	KIND_EVENTS   = 7
@@ -138,6 +137,8 @@ const (
 	ERR_NOT_CONNECTED      Errno = 31
 	ERR_UNREACHABLE        Errno = 32
 	ERR_PROTOCOL           Errno = 33
+	ERR_WRONG_GENERATION   Errno = 34
+	ERR_SUSPENDED          Errno = 35
 )
 
 var errors = [...]string{
@@ -174,6 +175,8 @@ var errors = [...]string{
 	ERR_NOT_CONNECTED:      "not connected",
 	ERR_UNREACHABLE:        "host unreachable",
 	ERR_PROTOCOL:           "protocol error",
+	ERR_WRONG_GENERATION:   "wrong ABI generation",
+	ERR_SUSPENDED:          "suspended",
 }
 
 func (e Errno) Error() string {
@@ -1331,23 +1334,23 @@ func WakeAddress(addr *uint32, count int) error {
 // Close が終える。どの呼出しも待たない：ERR_NOT_READY は socket の事象（EVENT_RECEIVABLE、EVENT_SENDABLE）を
 // 事象の列で待てという意味。
 const (
-	SYS_NET_ADAPTERS    = 384
-	SYS_NET_ADDRESSES   = 386
-	SYS_NET_SOURCE      = 391
-	SYS_NET_UDP_OPEN    = 398
-	SYS_NET_UDP_SEND    = 399
-	SYS_NET_UDP_RECEIVE = 400
-	SYS_NET_UDP_JOIN    = 401
-	SYS_NET_TCP_CONNECT = 402
-	SYS_NET_TCP_LISTEN  = 403
-	SYS_NET_TCP_ACCEPT  = 404
-	SYS_NET_TCP_SEND    = 405
-	SYS_NET_TCP_RECEIVE = 406
-	SYS_NET_TCP_FINISH  = 407
-	SYS_NET_TCP_ABORT   = 408
-	SYS_NET_TCP_STATUS  = 409
-	SYS_NET_TCP_OPTIONS = 410
-	SYS_NET_ENDPOINTS   = 414
+	SYS_NET_ADAPTERS    = 400
+	SYS_NET_ADDRESSES   = 402
+	SYS_NET_SOURCE      = 407
+	SYS_NET_UDP_OPEN    = 414
+	SYS_NET_UDP_SEND    = 415
+	SYS_NET_UDP_RECEIVE = 416
+	SYS_NET_UDP_JOIN    = 417
+	SYS_NET_TCP_CONNECT = 418
+	SYS_NET_TCP_LISTEN  = 419
+	SYS_NET_TCP_ACCEPT  = 420
+	SYS_NET_TCP_SEND    = 421
+	SYS_NET_TCP_RECEIVE = 422
+	SYS_NET_TCP_FINISH  = 423
+	SYS_NET_TCP_ABORT   = 424
+	SYS_NET_TCP_STATUS  = 425
+	SYS_NET_TCP_OPTIONS = 426
+	SYS_NET_ENDPOINTS   = 430
 )
 
 // NetIP の族。
