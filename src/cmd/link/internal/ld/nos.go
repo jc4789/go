@@ -44,7 +44,7 @@ const (
 // カーネルは major が違うか、minor が自分の N_ENTRY_SLOTS より大きいイメージを起こさない（docs/nos.md の 5.4）。
 // 世代が上がったら、runtime と syscall の呼出しの番号と構造体を common/abi.h と照らしてから、ここを上げる。
 const (
-	nocturneABIGeneration = 25
+	nocturneABIGeneration = 26
 	nocturneABIEntrySlots = 501
 )
 
