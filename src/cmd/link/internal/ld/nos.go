@@ -65,8 +65,9 @@ func asmbNos(ctxt *Link) {
 	nosRelocationTables(tables, regions, nosBaseRelocations(ctxt))
 	exitIfErrors()
 	tables[nos.TableStrings] = &nosTable{data: []byte(nos.ProviderABI + "\x00")}
-	requires := nos.Provider{Name: 0, Major: nocturneABIGeneration, Minor: nocturneABIEntrySlots}
-	tables[nos.TableRequires] = &nosTable{flags: nos.TableCritical, entryBytes: nos.ProviderBytes,
+	requires := nos.Provider{Name: 0, Major: nocturneABIGeneration, Minor: nocturneABIEntrySlots,
+		Built: nocturneABIEntrySlots}
+	tables[nos.TableRequires] = &nosTable{flags: nos.TableCritical, entryBytes: uint32(binary.Size(requires)),
 		data: nosEncode(nil, requires)}
 	if !*FlagS {
 		nosNameTables(ctxt, tables)

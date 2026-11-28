@@ -151,10 +151,12 @@ type RelocationRun struct {
 
 // Provider は struct nos_provider。
 type Provider struct {
-	Name  uint32 // STRINGS の中のオフセット
-	Major uint32
-	Minor uint32
-	Flags uint32
+	Name     uint32 // STRINGS の中のオフセット
+	Major    uint32
+	Minor    uint32 // REQUIRES では読み込みに要る版
+	Flags    uint32 // PROVIDES の NOS_PROVIDER_*。REQUIRES では 0
+	Built    uint32 // REQUIRES では組んだ時の版。PROVIDES では 0
+	Reserved uint32
 }
 
 // Name は struct nos_name：関数一つ。
