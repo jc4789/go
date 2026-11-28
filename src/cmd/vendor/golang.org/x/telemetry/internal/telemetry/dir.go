@@ -160,4 +160,7 @@ const DisabledOnPlatform = false ||
 	runtime.GOOS == "js" || // #60971
 	runtime.GOOS == "wasip1" || // #60971
 	runtime.GOOS == "plan9" || // https://github.com/golang/go/issues/57540#issuecomment-1470766639
+	// Nocturne：カウンターの文書は、書ける共有の写像を複数のプロセスが原子的に書き、文書に残る形を求める。Nocturne の文書の
+	// 写像は読むだけ（document_map）で、文書ごとの共有の記憶（document_memory）は文書に残らない。
+	runtime.GOOS == "nocturne" ||
 	runtime.GOARCH == "mips" || runtime.GOARCH == "mipsle" // mips lacks cross-process 64-bit atomics
