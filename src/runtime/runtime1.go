@@ -73,7 +73,8 @@ func args(c int32, v **byte) {
 }
 
 func goargs() {
-	if GOOS == "windows" {
+	if GOOS == "windows" || GOOS == "nocturne" {
+		// Nocturne：goenvs が契約の関数で引数を写す（os_nocturne.go）。
 		return
 	}
 	argslice = make([]string, argc)

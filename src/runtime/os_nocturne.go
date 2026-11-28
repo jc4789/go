@@ -12,122 +12,21 @@ import (
 	"unsafe"
 )
 
-// Go のプログラムは、OS の機能を中核のライブラリー（Nocturne の C:\Nocturne\Libraries\core.NLIB。
-// docs/records/nos-20261127/sekkei.md の 2.7、2.10）の関数で使う。下の変数はインポートのスロットで、カーネルが
-// エクスポートの番地を書く（cmd/link の ld/nos.go）。関数は C の呼び方で、ncall がスレッドのスタックへ移って呼ぶ。
-// 名前と引数は Nocturne の user/runtime/include/nocturne.h のもので、ISO C の関数（exit）だけがプロバイダー
-// nocturne.c、ほかは nocturne.core。
+// Go のプログラムは、OS の機能を中核のライブラリー（Nocturne の C:\Nocturne\Libraries\core.NLIB）の契約の関数で使う。
+// runtime が使う関数の生の層（インポートのスロットと、契約の型）は、生成器が契約 nocturne.core から作った
+// zcontract_nocturne.go にある（Nocturne の ports/go/build.py contract が --flavor runtime と --names で書く）。生の層の
+// 関数は contractRawCall（contract_nocturne.go）でスレッドのスタックへ移って呼ぶ。ISO C の関数は契約の型を持たないので、
+// プロセスの終わりの exit だけをここでプロバイダー nocturne.c からインポートする。
 
-//go:cgo_import_dynamic runtime._n_arguments n_arguments "nocturne.core"
-//go:cgo_import_dynamic runtime._n_environment n_environment "nocturne.core"
 //go:cgo_import_dynamic runtime._exit exit "nocturne.c"
-//go:cgo_import_dynamic runtime._thread_create_sized thread_create_sized "nocturne.core"
-//go:cgo_import_dynamic runtime._thread_detach thread_detach "nocturne.core"
-//go:cgo_import_dynamic runtime._thread_id thread_id "nocturne.core"
-//go:cgo_import_dynamic runtime._thread_stack_bounds thread_stack_bounds "nocturne.core"
-//go:cgo_import_dynamic runtime._wait_on_address wait_on_address "nocturne.core"
-//go:cgo_import_dynamic runtime._wake_address wake_address "nocturne.core"
-//go:cgo_import_dynamic runtime._n_yield n_yield "nocturne.core"
-//go:cgo_import_dynamic runtime._n_sleep_until n_sleep_until "nocturne.core"
-//go:cgo_import_dynamic runtime._n_clock_monotonic n_clock_monotonic "nocturne.core"
-//go:cgo_import_dynamic runtime._n_clock_wall n_clock_wall "nocturne.core"
-//go:cgo_import_dynamic runtime._cpu_info cpu_info "nocturne.core"
-//go:cgo_import_dynamic runtime._n_random n_random "nocturne.core"
-//go:cgo_import_dynamic runtime._n_shared_reserve n_shared_reserve "nocturne.core"
-//go:cgo_import_dynamic runtime._n_shared_map n_shared_map "nocturne.core"
-//go:cgo_import_dynamic runtime._n_memory_release n_memory_release "nocturne.core"
-//go:cgo_import_dynamic runtime._n_handle_close n_handle_close "nocturne.core"
-//go:cgo_import_dynamic runtime._n_log n_log "nocturne.core"
-//go:cgo_import_dynamic runtime._n_system_log_open n_system_log_open "nocturne.core"
-//go:cgo_import_dynamic runtime._n_channel_send n_channel_send "nocturne.core"
-//go:cgo_import_dynamic runtime._n_channel_receive n_channel_receive "nocturne.core"
-//go:cgo_import_dynamic runtime._n_document_open n_document_open "nocturne.core"
-//go:cgo_import_dynamic runtime._n_document_size n_document_size "nocturne.core"
-//go:cgo_import_dynamic runtime._n_document_write_at n_document_write_at "nocturne.core"
 
-var (
-	_n_arguments,
-	_n_environment,
-	_exit,
-	_thread_create_sized,
-	_thread_detach,
-	_thread_id,
-	_thread_stack_bounds,
-	_wait_on_address,
-	_wake_address,
-	_n_yield,
-	_n_sleep_until,
-	_n_clock_monotonic,
-	_n_clock_wall,
-	_cpu_info,
-	_n_random,
-	_n_shared_reserve,
-	_n_shared_map,
-	_n_memory_release,
-	_n_handle_close,
-	_n_log,
-	_n_system_log_open,
-	_n_channel_send,
-	_n_channel_receive,
-	_n_document_open,
-	_n_document_size,
-	_n_document_write_at uintptr
-)
-
-// Nocturne の値（common/abi.h）。
-const (
-	_N_ERR_WRONG_KIND = 6
-
-	_N_MEMORY_READ_WRITE = 2
-	_N_DOCUMENT_READ     = 1
-	_N_CHANNEL_WAIT      = 1
-
-	_N_CLOCK_NEVER = ^uint64(0)
-)
-
-// nocturneCall は、nocturneCallC がする C の呼び出し一つ：関数と、整数とポインターの引数（rdi、rsi、rdx、rcx、r8、
-// r9）と、rax の結果。
-type nocturneCall struct {
-	fn   uintptr
-	args [6]uintptr
-	ret  uintptr
-}
-
-// nocturneCallC は C の呼び方の関数で、rdi が指す nocturneCall の呼び出しをする（sys_nocturne_amd64.s）。
-func nocturneCallC()
-
-// ncall は、中核のライブラリーの関数 fn を C の呼び方で呼び、rax の値を返す。C のコードはゴルーチンの小さいスタックの
-// 上では走れないので、スレッドのスタック（g0。スレッドは中核のライブラリーが作るので、そのスタック）へ移って呼ぶ
-// （asmcgocall。g が無くても、g0 の上でも呼べる）。値は rax の 64 bit で、型が狭い戻り値（n_handle、int、bool）は呼ぶ側が
-// その型に切って読む。待ちうる呼び出しは、前後に entersyscall と exitsyscall を置く（package syscall）。
-//
-//go:nosplit
-func ncall(fn uintptr, a0, a1, a2, a3, a4, a5 uintptr) uintptr {
-	c := nocturneCall{fn: fn, args: [6]uintptr{a0, a1, a2, a3, a4, a5}}
-	asmcgocall(unsafe.Pointer(abi.FuncPCABI0(nocturneCallC)), noescape(unsafe.Pointer(&c)))
-	return c.ret
-}
-
-// package syscall の呼び出しの口：rawCall は待たない関数、call は待ちうる関数（呼んでいる間、ほかのゴルーチンが
-// P を使える）。どちらも結果は rax の値。
-//
-//go:linkname syscall_rawCall syscall.rawCall
-//go:nosplit
-func syscall_rawCall(fn, a0, a1, a2, a3, a4, a5 uintptr) uintptr {
-	return ncall(fn, a0, a1, a2, a3, a4, a5)
-}
-
-//go:linkname syscall_call syscall.call
-//go:nosplit
-func syscall_call(fn, a0, a1, a2, a3, a4, a5 uintptr) uintptr {
-	entersyscall()
-	r := ncall(fn, a0, a1, a2, a3, a4, a5)
-	exitsyscall()
-	return r
-}
+var _exit uintptr
 
 type mOS struct {
 	waitsema uint32 // semaphore for parking on locks
+	// contractFrame は、この M が contract_callbackCall で呼んでいる枠（*contractFrame）。コールバックの入口が引く。
+	// 枠はヒープにあり、呼ぶ側が生かすので、書き込みのバリアの要らない番地で持つ。
+	contractFrame uintptr
 }
 
 // ---- clocks ----
@@ -136,16 +35,16 @@ type mOS struct {
 //
 //go:nosplit
 func nanotime1() int64 {
-	return int64(ncall(_n_clock_monotonic, 0, 0, 0, 0, 0, 0))
+	return int64(n_clock_monotonic())
 }
 
 //go:nosplit
 func walltime() (sec int64, nsec int32) {
-	ns := int64(ncall(_n_clock_wall, 0, 0, 0, 0, 0, 0))
+	ns := n_clock_wall()
 	return ns / 1e9, int32(ns % 1e9)
 }
 
-// nocturneAfter is the monotonic deadline ns from now.
+// nocturneAfter は今から ns 後の単調時計の期限。
 //
 //go:nosplit
 func nocturneAfter(ns int64) uint64 {
@@ -166,50 +65,44 @@ func futexsleep(addr *uint32, val uint32, ns int64) {
 	if ns >= 0 {
 		deadline = nocturneAfter(ns)
 	}
-	ncall(_wait_on_address, uintptr(unsafe.Pointer(addr)), uintptr(val), uintptr(deadline), 0, 0, 0)
+	n_wait_on_address(uint64(uintptr(unsafe.Pointer(addr))), val, deadline)
 }
 
 //go:nosplit
 func futexwakeup(addr *uint32, cnt uint32) {
 	if cnt == 0 {
-		return // Nocturne would wake every waiter
+		return // 0 は待つスレッドの全部を起こす
 	}
-	ncall(_wake_address, uintptr(unsafe.Pointer(addr)), uintptr(cnt), 0, 0, 0, 0)
-}
-
-// struct kabi_cpuinfo（common/abi.h）
-type nocturneCPUInfo struct {
-	version, detected, online, workers, scheduler, flags uint32
-	parallelJobs, workerChunks                           uint64
+	n_wake_address(uint64(uintptr(unsafe.Pointer(addr))), cnt)
 }
 
 func getCPUCount() int32 {
-	var info nocturneCPUInfo
-	if int64(ncall(_cpu_info, uintptr(unsafe.Pointer(&info)), 0, 0, 0, 0, 0)) < 0 || info.scheduler == 0 {
+	info := n_processors{Bytes: uint32(unsafe.Sizeof(n_processors{}))}
+	if n_cpu_info(unsafe.Pointer(&info)) < 0 || info.Scheduler == 0 {
 		return 1
 	}
-	return int32(info.scheduler)
+	return int32(info.Scheduler)
 }
 
 // 新しいスレッドの最初の関数（sys_nocturne_amd64.s）：中核のライブラリーが作ったスレッドで、C の関数 void (void *m)
 // として呼ばれる。
 func tstart_nocturne()
 
-// newosproc は、中核のライブラリーにスレッドを作らせる（thread_create_sized）。スレッドの区画と TLS（g の場所）と
-// スタックは中核のライブラリーが作り（mStackIsSystemAllocated）、スレッドは tstart_nocturne(mp) から始まる。
-// mstart が戻ると、tstart_nocturne は中核のライブラリーへ戻り、中核のライブラリーがスレッドを終える。だれも join しない
-// ので、作ったらすぐ detach する。
+// newosproc は、中核のライブラリーにスレッドを作らせる（n_thread_create。stack は既定の大きさ）。スレッドの区画と TLS
+// （g の場所）とスタックは中核のライブラリーが作り（mStackIsSystemAllocated）、スレッドは tstart_nocturne(mp) から
+// 始まる。mstart が戻ると、tstart_nocturne は中核のライブラリーへ戻り、中核のライブラリーがスレッドを終える。だれも
+// join しないので、作ったらすぐ detach する。
 //
 // May run with m.p==nil, so write barriers are not allowed.
 //
 //go:nowritebarrier
 func newosproc(mp *m) {
-	tid := int64(ncall(_thread_create_sized, abi.FuncPCABI0(tstart_nocturne), uintptr(unsafe.Pointer(mp)), 0, 0, 0, 0))
+	tid := n_thread_create(abi.FuncPCABI0(tstart_nocturne), unsafe.Pointer(mp), 0)
 	if tid < 0 {
 		print("runtime: failed to create new OS thread (have ", mcount(), " already; result ", -tid, ")\n")
 		throw("newosproc")
 	}
-	ncall(_thread_detach, uintptr(tid), 0, 0, 0, 0, 0)
+	n_thread_detach(uint32(tid))
 }
 
 //go:nosplit
@@ -234,13 +127,13 @@ func mpreinit(mp *m) {
 // Called on the new thread, cannot allocate memory.
 func minit() {
 	gp := getg()
-	gp.m.procid = uint64(int32(ncall(_thread_id, 0, 0, 0, 0, 0, 0)))
+	gp.m.procid = uint64(n_thread_id())
 	if gp.m == &m0 {
 		return // rt0_go took its g0 stack from the main stack
 	}
 	// mstart0 guessed the bounds of the system stack; take the real ones.
 	var lo, hi uintptr
-	if int64(ncall(_thread_stack_bounds, uintptr(unsafe.Pointer(&lo)), uintptr(unsafe.Pointer(&hi)), 0, 0, 0, 0)) < 0 {
+	if n_thread_stack_bounds(unsafe.Pointer(&lo), unsafe.Pointer(&hi)) < 0 {
 		return
 	}
 	g0 := gp.m.g0
@@ -267,7 +160,7 @@ func mdestroy(mp *m) {
 
 //go:nosplit
 func osyield() {
-	ncall(_n_yield, 0, 0, 0, 0, 0, 0)
+	n_yield()
 }
 
 //go:nosplit
@@ -280,7 +173,7 @@ func osyield_no_g() {
 //
 //go:nosplit
 func usleep(usec uint32) {
-	ncall(_n_sleep_until, uintptr(nocturneAfter(int64(usec)*1000)), 0, 0, 0, 0, 0)
+	n_sleep_until(nocturneAfter(int64(usec) * 1000))
 }
 
 //go:nosplit
@@ -295,32 +188,55 @@ func osinit() {
 	physPageSize = 4096
 }
 
-// goenvs は、起動の環境（中核のライブラリーの n_environment："NAME=value" の、NULL で終わる列）。引数は
-// _rt0_amd64_nocturne が n_arguments で引いて rt0_go に渡す。
-func goenvs() {
-	environment := (**byte)(unsafe.Pointer(ncall(_n_environment, 0, 0, 0, 0, 0, 0)))
-	n := int32(0)
-	for environment != nil && argv_index(environment, n) != nil {
-		n++
+// nocturneItem は起動の引数（env が偽）か環境の項 i。契約の出力の文（容量まで書き、全部の byte の数を返す）なので、
+// 大きさを問うてから受け、呼ぶ間に変われば受け直す。
+func nocturneItem(env bool, i uint64) string {
+	item := func(p unsafe.Pointer, n uint64) int64 {
+		if env {
+			return n_environment(i, p, n)
+		}
+		return n_argument(i, p, n)
 	}
-	envs = make([]string, n)
-	for i := int32(0); i < n; i++ {
-		envs[i] = gostring(argv_index(environment, i))
+	n := item(nil, 0)
+	for n > 0 {
+		b := make([]byte, n)
+		m := item(unsafe.Pointer(&b[0]), uint64(n))
+		if m == n {
+			return unsafe.String(&b[0], len(b))
+		}
+		n = m
+	}
+	return ""
+}
+
+// goenvs は、起動の引数（n_argument）と環境（n_environment："NAME=value"）を写す。rt0 は argc と argv を渡さないので、
+// goargs は何もしない（runtime1.go）。
+func goenvs() {
+	argslice = make([]string, n_argument_count())
+	for i := range argslice {
+		argslice[i] = nocturneItem(false, uint64(i))
+	}
+	envs = make([]string, n_environment_count())
+	for i := range envs {
+		envs[i] = nocturneItem(true, uint64(i))
 	}
 }
 
-// exit は、プロセスを終える。中核のライブラリーの exit は、終わりの処理（読み込んだライブラリーの破棄子と fini、
-// 出力の出し切り）を走らせてから終える。どのスレッドからも呼べる。
+// exit は、プロセスを終える。中核のライブラリーの exit（ISO C）は、終わりの処理（読み込んだライブラリーの破棄子と
+// fini、出力の出し切り）を走らせてから終える。どのスレッドからも呼べる。
 //
 //go:nosplit
 func exit(code int32) {
-	ncall(_exit, uintptr(code), 0, 0, 0, 0, 0)
+	var f contractFrame
+	f.fn = _exit
+	f.ints[0] = uintptr(code)
+	contractRawCall(unsafe.Pointer(&f))
 	for {
 	}
 }
 
 func readRandom(r []byte) int {
-	if len(r) == 0 || int64(ncall(_n_random, uintptr(unsafe.Pointer(&r[0])), uintptr(len(r)), 0, 0, 0, 0)) < 0 {
+	if len(r) == 0 || n_random(unsafe.Pointer(&r[0]), uint64(len(r))) < 0 {
 		return 0
 	}
 	return len(r)
@@ -336,45 +252,42 @@ func crash() {
 
 // ---- handles used by the runtime itself ----
 
-// nocturneLog is the system log handle, opened for the runtime's own
-// messages when the app was launched without a log stream; -1 until then.
+// nocturneLog は系の記録のチャネル。記録の流れを持たずに起動されたアプリの runtime のメッセージのために開き、それまでは -1。
 var nocturneLog int32 = -1
 
-// writeErrStream writes the runtime's own messages (writeErrData) on the
-// app's log stream, or in the system log when its launcher gave it none.
+// writeErrStream は runtime のメッセージ（writeErrData）を、アプリの記録の流れか、起動元が渡さなければ系の記録に書く。
 //
 //go:nosplit
 func writeErrStream(p unsafe.Pointer, n int32) {
-	fd := int32(ncall(_n_log, 0, 0, 0, 0, 0, 0))
-	if fd < 0 {
-		h := atomic.Load((*uint32)(unsafe.Pointer(&nocturneLog)))
-		if int32(h) < 0 {
-			opened := int32(ncall(_n_system_log_open, 0, 0, 0, 0, 0, 0))
-			if opened < 0 {
+	var h n_handle
+	if n_log(unsafe.Pointer(&h)) < 0 {
+		l := atomic.Load((*uint32)(unsafe.Pointer(&nocturneLog)))
+		if int32(l) < 0 {
+			var opened n_channel
+			if n_system_log_open(unsafe.Pointer(&opened)) < 0 {
 				return
 			}
-			if !atomic.Cas((*uint32)(unsafe.Pointer(&nocturneLog)), h, uint32(opened)) {
-				ncall(_n_handle_close, uintptr(opened), 0, 0, 0, 0, 0)
+			if !atomic.Cas((*uint32)(unsafe.Pointer(&nocturneLog)), l, uint32(opened)) {
+				n_handle_close(n_handle(opened))
 			}
-			h = atomic.Load((*uint32)(unsafe.Pointer(&nocturneLog)))
+			l = atomic.Load((*uint32)(unsafe.Pointer(&nocturneLog)))
 		}
-		fd = int32(h)
+		h = n_handle(int32(l))
 	}
-	write(uintptr(fd), p, n)
+	write(uintptr(h), p, n)
 }
 
-// write1 sends a message on output handle fd. A document handle takes the
-// bytes at its end.
+// write1 は出力のハンドル fd にメッセージを送る。文書のハンドルには、その終わりに書く。
 //
 //go:nosplit
 func write1(fd uintptr, p unsafe.Pointer, n int32) int32 {
-	r := int64(ncall(_n_channel_send, fd, uintptr(p), uintptr(n), ^uintptr(0), 0, 0))
+	r := n_channel_send(n_channel(fd), p, uint64(n), -1)
 	if r == -_N_ERR_WRONG_KIND {
-		size := int64(ncall(_n_document_size, fd, 0, 0, 0, 0, 0))
-		if size < 0 {
-			return int32(size)
+		var size uint64
+		if r = n_document_size(n_document(fd), unsafe.Pointer(&size)); r < 0 {
+			return int32(r)
 		}
-		r = int64(ncall(_n_document_write_at, fd, uintptr(size), uintptr(p), uintptr(n), 0, 0))
+		r = n_document_write_at(n_document(fd), size, p, uint64(n))
 	}
 	if r < 0 {
 		return int32(r)
@@ -382,18 +295,41 @@ func write1(fd uintptr, p unsafe.Pointer, n int32) int32 {
 	return n
 }
 
-// read receives the next message on input handle fd.
+// read は入力のハンドル fd の次のメッセージを受ける（無ければ来るまで待つ）。n より大きいメッセージは n byte を受けて
+// 残りを捨てる。
 func read(fd int32, p unsafe.Pointer, n int32) int32 {
-	return int32(int64(ncall(_n_channel_receive, uintptr(fd), uintptr(p), uintptr(n), _N_CHANNEL_WAIT, 0, 0)))
+	attached := n_handle(-1)
+	for {
+		r := n_channel_receive(n_channel(fd), p, uint64(n), unsafe.Pointer(&attached), 0)
+		if r > int64(n) {
+			r = n_channel_receive(n_channel(fd), p, uint64(n), unsafe.Pointer(&attached), _N_CHANNEL_RECEIVE_OPTIONS_DISCARD)
+			if r > int64(n) {
+				r = int64(n)
+			}
+		}
+		if r != -_N_ERR_NOT_READY {
+			if attached >= 0 {
+				n_handle_close(attached)
+			}
+			return int32(r)
+		}
+		if r = n_channel_wait(n_channel(fd), _N_CLOCK_NEVER); r < 0 {
+			return int32(r)
+		}
+	}
 }
 
-// open opens a document for reading.
+// open は名の文書（NUL で終わる完全なパス）を読むために開く。
 func open(name *byte, mode, perm int32) int32 {
-	return int32(ncall(_n_document_open, uintptr(unsafe.Pointer(name)), _N_DOCUMENT_READ, 0, 0, 0, 0))
+	var d n_document
+	if r := n_document_open(unsafe.Pointer(name), uint64(findnull(name)), _N_DOCUMENT_ACCESS_READ, unsafe.Pointer(&d)); r < 0 {
+		return int32(r)
+	}
+	return int32(d)
 }
 
 func closefd(fd int32) int32 {
-	return int32(int64(ncall(_n_handle_close, uintptr(fd), 0, 0, 0, 0, 0)))
+	return int32(n_handle_close(n_handle(fd)))
 }
 
 // ---- no signals ----
