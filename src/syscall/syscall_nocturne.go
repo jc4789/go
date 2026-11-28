@@ -237,6 +237,7 @@ const (
 //go:cgo_import_dynamic syscall._n_document_save n_document_save "nocturne.core"
 //go:cgo_import_dynamic syscall._n_document_append n_document_append "nocturne.core"
 //go:cgo_import_dynamic syscall._n_entry_info n_entry_info "nocturne.core"
+//go:cgo_import_dynamic syscall._find_program find_program "nocturne.core"
 //go:cgo_import_dynamic syscall._n_entry_remove n_entry_remove "nocturne.core"
 //go:cgo_import_dynamic syscall._n_entry_set_modified n_entry_set_modified "nocturne.core"
 //go:cgo_import_dynamic syscall._n_entry_move n_entry_move "nocturne.core"
@@ -308,6 +309,7 @@ var (
 	_n_document_save,
 	_n_document_append,
 	_n_entry_info,
+	_find_program,
 	_n_entry_remove,
 	_n_entry_set_modified,
 	_n_entry_move,
@@ -467,8 +469,7 @@ func HandleKind(h int) (int, error) {
 // complete when a separator follows its drive or begins it ("\Users" is
 // C:\Users); "C:a" and "C:" are in the current folder, like "a" and ".".
 
-// The folders programs are found in (FindProgram): the system's, then a
-// folder of FOLDER_PROGRAMS for each app.
+// システムのプログラムのフォルダーと、マシンの世代のアプリのフォルダーの土台。
 const (
 	FOLDER_SYSTEM   = `C:\Nocturne\System`
 	FOLDER_PROGRAMS = `C:\Programs`
@@ -534,63 +535,23 @@ func FullPath(name string) string {
 	return string(out)
 }
 
-// FindProgram は、プログラムの完全なパスを返す（C ライブラリーの find_program と同じ）：名前だけ（"ls"）なら
-// FOLDER_SYSTEM で、次に FOLDER_PROGRAMS の各フォルダーで探し、ほかの名前は完全なパスにする。どこでも、その名前の
-// 文書が無く、名前が .NOS で終わらなければ、.NOS を足した名前の文書を探す。
+// FindProgram は、プログラムの完全なパスを返す（C ライブラリーの find_program を呼ぶ）：フォルダーを持たない名前
+// （"clang"）は、マシンの世代と自分の利用者の世代のパッケージが宣言するコマンドの名前で、プログラムの台帳が答える
+// パス。ほかの名前は完全なパスにして、その文書か、無く名前が .NOS で終わらなければ .NOS を足したパスの文書。
 func FindProgram(name string) (string, error) {
-	if name == "" || bytealg.IndexByteString(name, '\\') >= 0 || bytealg.IndexByteString(name, '/') >= 0 ||
-		bytealg.IndexByteString(name, ':') >= 0 {
-		return programDocument(FullPath(name))
-	}
-	if full, err := programDocument(FOLDER_SYSTEM + `\` + name); err == nil {
-		return full, nil
-	}
-	var apps [64]Entry
-	for start := 0; ; {
-		n, err := FolderList(FOLDER_PROGRAMS, apps[:], start)
-		if err != nil {
-			return "", err
-		}
-		for i := range apps[:n] {
-			if apps[i].Kind != KIND_FOLDER {
-				continue
-			}
-			if full, err := programDocument(FOLDER_PROGRAMS + `\` + apps[i].EntryName() + `\` + name); err == nil {
-				return full, nil
-			}
-		}
-		if n < len(apps) {
-			return "", ERR_NOT_FOUND
-		}
-		start += n
-	}
-}
-
-// programDocument は、完全なパス full の文書か、それが無く名前が .NOS で終わらなければ、.NOS を足したパスの文書。
-func programDocument(full string) (string, error) {
-	err := isProgram(full)
-	if err == nil {
-		return full, nil
-	}
-	if n := len(full); n >= 4 && full[n-4] == '.' && full[n-3]|0x20 == 'n' && full[n-2]|0x20 == 'o' && full[n-1]|0x20 == 's' {
+	p, err := BytePtrFromString(name)
+	if err != nil {
 		return "", err
 	}
-	if isProgram(full+".NOS") == nil {
-		return full + ".NOS", nil
+	var out [4096]byte
+	if uint8(call(_find_program, uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(&out[0])), uintptr(len(out)), 0, 0, 0)) == 0 {
+		return "", ERR_NOT_FOUND
 	}
-	return "", err
-}
-
-// isProgram は、完全なパスにプログラムの文書が無いわけ。あれば nil。
-func isProgram(full string) error {
-	var e Entry
-	if err := EntryInfo(full, &e); err != nil {
-		return err
+	n := 0
+	for n < len(out) && out[n] != 0 {
+		n++
 	}
-	if e.Kind != KIND_DOCUMENT {
-		return ERR_NOT_PROGRAM
-	}
-	return nil
+	return string(out[:n]), nil
 }
 
 func pathPtr(name string) (*byte, error) {

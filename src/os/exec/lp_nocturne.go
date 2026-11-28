@@ -29,9 +29,8 @@ func findExecutable(file string) error {
 	return nil
 }
 
-// lookPath finds a program as Nocturne's launchers do: a bare name in the
-// system's folder, then in each app's folder of C:\Programs; there is no
-// PATH. Any other name is in the current folder, or complete.
+// lookPath は、Nocturne のランチャーと同じくプログラムを探す：フォルダーを持たない名前は、パッケージが宣言する
+// コマンドの名前（syscall.FindProgram）で、PATH は無い。ほかの名前は今のフォルダーの中か、完全なパス。
 func lookPath(file string) (string, error) {
 	if err := validateLookPath(filepath.Clean(file)); err != nil {
 		return "", &Error{file, err}
