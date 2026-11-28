@@ -673,7 +673,7 @@ func DocumentAppend(path string, data []byte) error {
 // ---- entries and folders ----
 
 // Entry is an entry of a folder, or the entry a path names
-// (struct n_entry). Modified is in wall seconds and ModifiedNs the
+// (struct kabi_entry). Modified is in wall seconds and ModifiedNs the
 // nanoseconds within that second. ID is the entry itself on C:: it stays
 // with the entry when it moves and is never given to another one. Owner is the
 // user the name belongs to (0: the system).
@@ -836,7 +836,7 @@ func UserFolder() string {
 
 // ---- apps ----
 
-// struct n_launch
+// struct kabi_launch
 type launch struct {
 	arguments   **byte
 	environment **byte
@@ -856,7 +856,7 @@ type launch struct {
 	pinnable    uint64 // 子に分ける固定できる量（0：固定できない）
 }
 
-// The streams of a launch (struct n_launch's terminal, N_STREAM_*).
+// The streams of a launch (struct kabi_launch's terminal, KABI_STREAM_*).
 const (
 	STREAM_INPUT  = 1
 	STREAM_OUTPUT = 2
@@ -922,7 +922,7 @@ func AppLaunch(path string, args, env []string, streams [3]int, handles []int, f
 	return handleResult(call(_n_app_launch, uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(&l)), 0, 0, 0, 0))
 }
 
-// 能力の種類（Nocturne の common/authority_abi.h の enum n_cap）。
+// 能力の種類（Nocturne の common/authority_abi.h の enum kabi_cap）。
 const (
 	// 実行できる記憶を新しく作る権利：C:\Nocturne と C:\Programs の外の文書の起動、コードの領域、文書からの読み込み。
 	CAP_EXECUTE = 17
@@ -933,7 +933,7 @@ func CapFind(kind int) (int, error) {
 	return handleResult(rawCall(_n_cap_find, uintptr(kind), 0, 0, 0, 0, 0))
 }
 
-// How an app ended (struct n_app_end of Nocturne's common/abi.h).
+// How an app ended (struct kabi_app_end of Nocturne's common/abi.h).
 const (
 	APP_END_EXITED       = 1 // the program ended itself with a code
 	APP_END_ABORTED      = 2 // the program aborted itself
@@ -960,7 +960,7 @@ const (
 type AppEnd struct {
 	Kind uint32
 	_    uint32
-	u    [10]uint64 // the union of struct n_app_end, 80 bytes
+	u    [10]uint64 // the union of struct kabi_app_end, 80 bytes
 }
 
 func (e *AppEnd) has(kinds ...uint32) bool {
@@ -1324,7 +1324,7 @@ const (
 	NET_IPV6 = 6
 )
 
-// NetIP は IPv4 か IPv6 の住所（struct n_net_ip）。IPv4 は Bytes[:4]。Zone は範囲のある IPv6 の住所の adapter
+// NetIP は IPv4 か IPv6 の住所（struct kabi_net_ip）。IPv4 は Bytes[:4]。Zone は範囲のある IPv6 の住所の adapter
 // （RFC 4007 の 11）で、ほかは 0。
 type NetIP struct {
 	Family   uint8
@@ -1333,7 +1333,7 @@ type NetIP struct {
 	Bytes    [16]byte
 }
 
-// NetEndpoint は住所と port（struct n_net_endpoint）。
+// NetEndpoint は住所と port（struct kabi_net_endpoint）。
 type NetEndpoint struct {
 	IP        NetIP
 	Port      uint16
@@ -1341,7 +1341,7 @@ type NetEndpoint struct {
 	reserved2 uint32
 }
 
-// adapter の旗（N_NET_ADAPTER_*）。
+// adapter の旗（KABI_NET_ADAPTER_*）。
 const (
 	NET_ADAPTER_PRESENT  = 1 // 装置がある
 	NET_ADAPTER_LINK     = 2 // link が上がっている
@@ -1349,7 +1349,7 @@ const (
 	NET_ADAPTER_IPV6     = 8 // IPv6 が動いている
 )
 
-// NetAdapter はカーネルの adapter の記録（struct n_net_adapter）。id は 1 から、起動の間変わらない。
+// NetAdapter はカーネルの adapter の記録（struct kabi_net_adapter）。id は 1 から、起動の間変わらない。
 type NetAdapter struct {
 	ID, Flags          uint32
 	MAC                [6]byte
@@ -1369,7 +1369,7 @@ const (
 	NET_DUPLICATE
 )
 
-// NetAddress はカーネルの住所の表の一行（struct n_net_address）。
+// NetAddress はカーネルの住所の表の一行（struct kabi_net_address）。
 type NetAddress struct {
 	Adapter                    uint32
 	Prefix, State, Origin, pad uint8
@@ -1451,7 +1451,7 @@ func UDPSend(id int, to *NetEndpoint, b []byte) (int, error) {
 	return int(r), nil
 }
 
-// struct n_net_received
+// struct kabi_net_received
 type netReceived struct {
 	From     NetEndpoint
 	To       NetIP
@@ -1483,7 +1483,7 @@ func UDPJoin(id int, group *NetIP, adapter uint32, enter bool) error {
 	return errnoErr(e)
 }
 
-// TCP の状態（RFC 9293、enum n_net_tcp_state）。
+// TCP の状態（RFC 9293、enum kabi_net_tcp_state）。
 const (
 	TCP_LISTEN = iota
 	TCP_SYN_SENT
@@ -1498,7 +1498,7 @@ const (
 	TCP_CLOSED
 )
 
-// TCPStatus は接続の今（struct n_net_tcp_status）。
+// TCPStatus は接続の今（struct kabi_net_tcp_status）。
 type TCPStatus struct {
 	State       uint32
 	Result      int32 // TCP_CLOSED：0 は順に閉じた。負は終わったわけ
@@ -1581,7 +1581,7 @@ func TCPAbort(id int) error {
 	return errnoErr(e)
 }
 
-// TCPOptions は TCP の選び（struct n_net_tcp_options）。keep-alive は RFC 9293 の 3.8.4（時間は ns）、GiveUp は
+// TCPOptions は TCP の選び（struct kabi_net_tcp_options）。keep-alive は RFC 9293 の 3.8.4（時間は ns）、GiveUp は
 // 3.8.3 の R2、NoDelay は Nagle を使わない、SendBytes と ReceiveBytes は輪の大きさで、置く時の 0 は変えない。
 // listener の選びは受けた接続の初めの値。
 type TCPOptions struct {
@@ -1608,7 +1608,7 @@ func TCPSetOptions(id int, o *TCPOptions) error {
 
 // ---- 名前引き（サービス network、common/services_abi.h） ----
 
-// 名前引きの結果の状態（enum n_dns_status）。
+// 名前引きの結果の状態（enum kabi_dns_status）。
 const (
 	DNS_OK = iota
 	DNS_NXDOMAIN
@@ -1622,7 +1622,7 @@ const (
 	DNS_RESOURCE
 )
 
-// 問う族（N_DNS_FAMILY_*）。0 は両方。
+// 問う族（KABI_DNS_FAMILY_*）。0 は両方。
 const (
 	DNS_FAMILY_IPV4 = 1 // A
 	DNS_FAMILY_IPV6 = 2 // AAAA
@@ -1640,8 +1640,8 @@ const (
 )
 
 const (
-	networkRequestBytes = 48 // struct n_network_request
-	networkReplyBytes   = 24 // struct n_network_reply
+	networkRequestBytes = 48 // struct kabi_network_request
+	networkReplyBytes   = 24 // struct kabi_network_reply
 	netIPBytes          = 24
 	netEndpointBytes    = 32
 	dnsNameTextBytes    = 254 // RFC 1035 の 2.3.4

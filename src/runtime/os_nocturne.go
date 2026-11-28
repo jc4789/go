@@ -177,7 +177,7 @@ func futexwakeup(addr *uint32, cnt uint32) {
 	ncall(_wake_address, uintptr(unsafe.Pointer(addr)), uintptr(cnt), 0, 0, 0, 0)
 }
 
-// struct n_cpuinfo（common/abi.h）
+// struct kabi_cpuinfo（common/abi.h）
 type nocturneCPUInfo struct {
 	version, detected, online, workers, scheduler, flags uint32
 	parallelJobs, workerChunks                           uint64
