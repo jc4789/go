@@ -3718,7 +3718,7 @@ func useResponseFile(path string, argLen int) bool {
 	// Unless the program uses objabi.Flagparse, which understands
 	// response files, don't use response files.
 	// TODO: Note that other toolchains like CC are missing here for now.
-	prog := strings.TrimSuffix(filepath.Base(path), ".exe")
+	prog := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(path), ".exe"), ".NOS")
 	switch prog {
 	case "compile", "link", "cgo", "asm", "cover", "pack":
 	default:

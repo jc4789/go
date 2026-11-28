@@ -759,7 +759,7 @@ Special-purpose environment variables:
 Additional information available from 'go env' but not read from the environment:
 
 	GOEXE
-		The executable file name suffix (".exe" on Windows, "" on other systems).
+		The executable file name suffix (".exe" on Windows, ".NOS" on Nocturne, "" on other systems).
 	GOGCCFLAGS
 		A space-separated list of arguments supplied to the CC command.
 	GOHOSTARCH

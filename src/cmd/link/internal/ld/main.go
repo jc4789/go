@@ -297,6 +297,9 @@ func Main(arch *sys.Arch, theArch Arch) {
 		if ctxt.HeadType == objabi.Hwindows {
 			*flagOutfile += ".exe"
 		}
+		if ctxt.HeadType == objabi.Hnocturne {
+			*flagOutfile += ".NOS"
+		}
 	}
 
 	interpreter = *flagInterpreter

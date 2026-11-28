@@ -41,8 +41,17 @@ var (
 )
 
 func exeSuffix() string {
-	if Goos == "windows" {
+	return executableSuffix(Goos)
+}
+
+// executableSuffix is the suffix of executables for goos: Windows's .exe, and
+// Nocturne's .NOS (the extension of every image: docs/nos.md in Nocturne).
+func executableSuffix(goos string) string {
+	switch goos {
+	case "windows":
 		return ".exe"
+	case "nocturne":
+		return ".NOS"
 	}
 	return ""
 }
@@ -60,10 +69,7 @@ var (
 // ToolExeSuffix returns the suffix for executables installed
 // in build.ToolDir.
 func ToolExeSuffix() string {
-	if installedGOOS == "windows" {
-		return ".exe"
-	}
-	return ""
+	return executableSuffix(installedGOOS)
 }
 
 // These are general "build flags" used by build and other commands.

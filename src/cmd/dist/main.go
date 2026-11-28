@@ -78,6 +78,8 @@ func main() {
 		}
 	case "windows":
 		exe = ".exe"
+	case "nocturne":
+		exe = ".NOS"
 	}
 
 	sysinit()

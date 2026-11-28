@@ -214,6 +214,7 @@ func (versionFlag) Set(s string) error {
 	name = name[strings.LastIndex(name, `/`)+1:]
 	name = name[strings.LastIndex(name, `\`)+1:]
 	name = strings.TrimSuffix(name, ".exe")
+	name = strings.TrimSuffix(name, ".NOS") // Nocturne
 
 	p := ""
 

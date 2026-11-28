@@ -328,15 +328,19 @@ func clean(p *load.Package) {
 	if p.Name == "main" {
 		toRemove[elem] = true
 		toRemove[elem+".exe"] = true
+		toRemove[elem+".NOS"] = true
 		toRemove[p.DefaultExecName()] = true
 		toRemove[p.DefaultExecName()+".exe"] = true
+		toRemove[p.DefaultExecName()+".NOS"] = true
 	}
 
 	// Remove package test executables.
 	toRemove[elem+".test"] = true
 	toRemove[elem+".test.exe"] = true
+	toRemove[elem+".test.NOS"] = true
 	toRemove[p.DefaultExecName()+".test"] = true
 	toRemove[p.DefaultExecName()+".test.exe"] = true
+	toRemove[p.DefaultExecName()+".test.NOS"] = true
 
 	// Remove a potential executable, test executable for each .go file in the directory that
 	// is not part of the directory's package.
@@ -353,6 +357,7 @@ func clean(p *load.Package) {
 		if base, found := strings.CutSuffix(name, "_test.go"); found {
 			toRemove[base+".test"] = true
 			toRemove[base+".test.exe"] = true
+			toRemove[base+".test.NOS"] = true
 		}
 
 		if base, found := strings.CutSuffix(name, ".go"); found {
@@ -361,6 +366,7 @@ func clean(p *load.Package) {
 			// to an executable file.
 			toRemove[base] = true
 			toRemove[base+".exe"] = true
+			toRemove[base+".NOS"] = true
 		}
 	}
 
