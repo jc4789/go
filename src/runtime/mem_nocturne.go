@@ -17,17 +17,18 @@ import "unsafe"
 //
 //go:nosplit
 func nocturneReserve(n uintptr) unsafe.Pointer {
-	h := syscall5(_SYS_SHARED_RESERVE, n, 0, 0, 0, 0)
+	h := int32(ncall(_n_shared_reserve, n, 0, 0, 0, 0, 0))
 	if h < 0 {
 		return nil
 	}
 	// The mapping keeps the object; the handle is not needed.
-	va := syscall5(_SYS_SHARED_MAP, uintptr(h), n, _N_MEMORY_READ_WRITE, 0, 0)
-	syscall5(_SYS_HANDLE_CLOSE, uintptr(h), 0, 0, 0, 0)
-	if va <= 0 {
+	var va uintptr
+	r := int64(ncall(_n_shared_map, uintptr(h), n, _N_MEMORY_READ_WRITE, uintptr(unsafe.Pointer(&va)), 0, 0))
+	ncall(_n_handle_close, uintptr(h), 0, 0, 0, 0, 0)
+	if r < 0 || va == 0 {
 		return nil
 	}
-	return unsafe.Pointer(uintptr(va))
+	return unsafe.Pointer(va)
 }
 
 // Don't split the stack as this function may be invoked without a valid G,
@@ -62,7 +63,7 @@ func sysFreeOS(v unsafe.Pointer, n uintptr) {
 	// Only a whole mapping can be released. Part of one (the trimmed
 	// ends of an aligned reservation) stays reserved, and costs nothing
 	// while untouched.
-	syscall5(_SYS_MEMORY_RELEASE, uintptr(v), n, 0, 0, 0)
+	ncall(_n_memory_release, uintptr(v), n, 0, 0, 0, 0)
 }
 
 func sysFaultOS(v unsafe.Pointer, n uintptr) {

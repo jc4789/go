@@ -9,6 +9,7 @@
 //	Portions Copyright © 2005-2007 C H Forsyth (forsyth@terzarima.net)
 //	Revisions Copyright © 2000-2007 Lucent Technologies Inc. and others
 //	Portions Copyright © 2009 The Go Authors. All rights reserved.
+//	Copyright 2026 Nocturne contributors.
 //
 // Permission is hereby granted, free of charge, to any person obtaining a copy
 // of this software and associated documentation files (the "Software"), to deal
@@ -61,6 +62,7 @@ func init() {
 	flag.Var(&macSDK, "macsdk", "mac SDK version to write in build info (only used in internal linking)")
 	flag.Var(&rpath, "r", "set the ELF dynamic linker search `path` to dir1:dir2:...")
 	flag.Var(&flagW, "w", "disable DWARF generation")
+	flag.Var(&flagNlib, "nlib", "link against the Nocturne library `file` (.NLIB); may be repeated")
 }
 
 // Flags used by the linker. The exported flags are used by the architecture-specific packages.
@@ -408,6 +410,10 @@ func Main(arch *sys.Arch, theArch Arch) {
 		ctxt.dope()
 		bench.Start("windynrelocsyms")
 		ctxt.windynrelocsyms()
+	}
+	if ctxt.IsNocturne() {
+		bench.Start("donos")
+		ctxt.donos()
 	}
 	if ctxt.IsAIX() {
 		bench.Start("doxcoff")

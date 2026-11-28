@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: Nocturne contributors
 // SPDX-License-Identifier: BSD-3-Clause
 
-// Nocturne system calls. Nocturne is not Unix: its resources are typed
-// handles; documents and folders are named by full paths and read and
-// written at offsets (there is no shared cursor and no working folder);
-// channels carry messages; apps are launched with an explicit table of
-// handles and stopped through their app handle. There are no signals.
-// See docs/nocturne-native-abi.md in the Nocturne sources.
+// Nocturne の API。Nocturne は UNIX ではない：資源は型付きのハンドルで、文書とフォルダーは完全なパスで名指し、
+// 位置を指定して読み書きする（共有のカーソルは無い）。channel はメッセージを運び、アプリは引き渡すハンドルの表で起動し、
+// アプリのハンドルで止める。シグナルは無い。
+//
+// どの関数も、中核のライブラリー（Nocturne の C:\Nocturne\Libraries\core.NLIB。docs/records/nos-20261127/sekkei.md の
+// 2.10）の関数を名前でインポートして呼ぶ。名前、引数、構造体は Nocturne の user/runtime/include/nocturne.h と
+// common/*_abi.h のもので、カーネルの呼び出しの番号は持たない。
 
 package syscall
 
@@ -15,52 +16,11 @@ import (
 	"internal/bytealg"
 	"internal/oserror"
 	"internal/strconv"
-	"sync"
 	"sync/atomic"
 	"unsafe"
 )
 
 const ImplementsGetwd = true
-
-// System call numbers (common/abi.h of Nocturne).
-const (
-	SYS_EXIT               = 0
-	SYS_SLEEP              = 19
-	SYS_YIELD              = 28
-	SYS_HANDLE_CLOSE       = 128
-	SYS_HANDLE_KIND        = 129
-	SYS_DOCUMENT_OPEN      = 130
-	SYS_DOCUMENT_READ_AT   = 131
-	SYS_DOCUMENT_WRITE_AT  = 132
-	SYS_DOCUMENT_SIZE      = 133
-	SYS_DOCUMENT_SET_SIZE  = 134
-	SYS_DOCUMENT_CLAIM     = 135
-	SYS_DOCUMENT_RELEASE   = 136
-	SYS_DOCUMENT_SAVE      = 137
-	SYS_DOCUMENT_APPEND    = 138
-	SYS_DOCUMENT_COMMIT    = 187
-	SYS_DOCUMENT_INFO      = 188
-	SYS_ENTRY_INFO         = 190
-	SYS_ENTRY_REMOVE       = 140
-	SYS_ENTRY_MOVE         = 141
-	SYS_ENTRY_SET_MODIFIED = 198
-	SYS_ENTRY_REPLACE      = 189
-	SYS_FOLDER_CREATE      = 142
-	SYS_FOLDER_LIST        = 191
-	SYS_CHANNEL_PAIR       = 144
-	SYS_CHANNEL_SEND       = 145
-	SYS_CHANNEL_RECEIVE    = 146
-	SYS_APP_LAUNCH         = 147
-	SYS_SERVICE_CONNECT    = 214
-	SYS_APP_RESULT         = 148
-	SYS_APP_STOP           = 149
-	SYS_APP_SELF           = 150
-	SYS_APP_PARENT         = 151
-	SYS_APP_OPEN           = 158
-	SYS_APP_ID             = 159
-	SYS_SYSTEM_LOG_OPEN    = 160
-	SYS_RANDOM             = 165
-)
 
 // Handle kinds.
 const (
@@ -263,13 +223,186 @@ const (
 
 // ---- calls ----
 
-func rawSyscall(n, a1, a2, a3, a4, a5 uintptr) int64
+//go:cgo_import_dynamic syscall._n_handle_close n_handle_close "nocturne.core"
+//go:cgo_import_dynamic syscall._n_handle_kind n_handle_kind "nocturne.core"
+//go:cgo_import_dynamic syscall._n_document_open n_document_open "nocturne.core"
+//go:cgo_import_dynamic syscall._n_document_read_at n_document_read_at "nocturne.core"
+//go:cgo_import_dynamic syscall._n_document_write_at n_document_write_at "nocturne.core"
+//go:cgo_import_dynamic syscall._n_document_size n_document_size "nocturne.core"
+//go:cgo_import_dynamic syscall._n_document_info n_document_info "nocturne.core"
+//go:cgo_import_dynamic syscall._n_document_set_size n_document_set_size "nocturne.core"
+//go:cgo_import_dynamic syscall._n_document_claim_range n_document_claim_range "nocturne.core"
+//go:cgo_import_dynamic syscall._n_document_release_range n_document_release_range "nocturne.core"
+//go:cgo_import_dynamic syscall._n_document_commit n_document_commit "nocturne.core"
+//go:cgo_import_dynamic syscall._n_document_save n_document_save "nocturne.core"
+//go:cgo_import_dynamic syscall._n_document_append n_document_append "nocturne.core"
+//go:cgo_import_dynamic syscall._n_entry_info n_entry_info "nocturne.core"
+//go:cgo_import_dynamic syscall._n_entry_remove n_entry_remove "nocturne.core"
+//go:cgo_import_dynamic syscall._n_entry_set_modified n_entry_set_modified "nocturne.core"
+//go:cgo_import_dynamic syscall._n_entry_move n_entry_move "nocturne.core"
+//go:cgo_import_dynamic syscall._n_entry_replace n_entry_replace "nocturne.core"
+//go:cgo_import_dynamic syscall._n_folder_create n_folder_create "nocturne.core"
+//go:cgo_import_dynamic syscall._n_folder_list n_folder_list "nocturne.core"
+//go:cgo_import_dynamic syscall._n_folder n_folder "nocturne.core"
+//go:cgo_import_dynamic syscall._n_folder_set n_folder_set "nocturne.core"
+//go:cgo_import_dynamic syscall._n_program_path n_program_path "nocturne.core"
+//go:cgo_import_dynamic syscall._n_user_folder n_user_folder "nocturne.core"
+//go:cgo_import_dynamic syscall._n_input n_input "nocturne.core"
+//go:cgo_import_dynamic syscall._n_output n_output "nocturne.core"
+//go:cgo_import_dynamic syscall._n_log n_log "nocturne.core"
+//go:cgo_import_dynamic syscall._n_channel_pair n_channel_pair "nocturne.core"
+//go:cgo_import_dynamic syscall._n_channel_send n_channel_send "nocturne.core"
+//go:cgo_import_dynamic syscall._n_channel_receive n_channel_receive "nocturne.core"
+//go:cgo_import_dynamic syscall._n_service_connect n_service_connect "nocturne.core"
+//go:cgo_import_dynamic syscall._n_app_launch n_app_launch "nocturne.core"
+//go:cgo_import_dynamic syscall._n_launch_terminal n_launch_terminal "nocturne.core"
+//go:cgo_import_dynamic syscall._n_app_result n_app_result "nocturne.core"
+//go:cgo_import_dynamic syscall._n_app_stop n_app_stop "nocturne.core"
+//go:cgo_import_dynamic syscall._n_app_id n_app_id "nocturne.core"
+//go:cgo_import_dynamic syscall._n_app_open n_app_open "nocturne.core"
+//go:cgo_import_dynamic syscall._n_app_self n_app_self "nocturne.core"
+//go:cgo_import_dynamic syscall._n_app_parent n_app_parent "nocturne.core"
+//go:cgo_import_dynamic syscall._n_system_log_open n_system_log_open "nocturne.core"
+//go:cgo_import_dynamic syscall._n_random n_random "nocturne.core"
+//go:cgo_import_dynamic syscall._n_shared_map n_shared_map "nocturne.core"
+//go:cgo_import_dynamic syscall._n_memory_release n_memory_release "nocturne.core"
+//go:cgo_import_dynamic syscall._n_events_create n_events_create "nocturne.core"
+//go:cgo_import_dynamic syscall._n_events_watch n_events_watch "nocturne.core"
+//go:cgo_import_dynamic syscall._n_events_watch_address n_events_watch_address "nocturne.core"
+//go:cgo_import_dynamic syscall._n_events_unwatch n_events_unwatch "nocturne.core"
+//go:cgo_import_dynamic syscall._n_events_wait n_events_wait "nocturne.core"
+//go:cgo_import_dynamic syscall._wake_address wake_address "nocturne.core"
+//go:cgo_import_dynamic syscall._n_net_adapters n_net_adapters "nocturne.core"
+//go:cgo_import_dynamic syscall._n_net_addresses n_net_addresses "nocturne.core"
+//go:cgo_import_dynamic syscall._n_net_source n_net_source "nocturne.core"
+//go:cgo_import_dynamic syscall._n_net_endpoints n_net_endpoints "nocturne.core"
+//go:cgo_import_dynamic syscall._udp_open udp_open "nocturne.core"
+//go:cgo_import_dynamic syscall._udp_send_to udp_send_to "nocturne.core"
+//go:cgo_import_dynamic syscall._udp_receive_from udp_receive_from "nocturne.core"
+//go:cgo_import_dynamic syscall._udp_join udp_join "nocturne.core"
+//go:cgo_import_dynamic syscall._tcp_connect_start tcp_connect_start "nocturne.core"
+//go:cgo_import_dynamic syscall._tcp_result tcp_result "nocturne.core"
+//go:cgo_import_dynamic syscall._tcp_listen tcp_listen "nocturne.core"
+//go:cgo_import_dynamic syscall._tcp_accept tcp_accept "nocturne.core"
+//go:cgo_import_dynamic syscall._tcp_send_some tcp_send_some "nocturne.core"
+//go:cgo_import_dynamic syscall._tcp_recv tcp_recv "nocturne.core"
+//go:cgo_import_dynamic syscall._tcp_finish tcp_finish "nocturne.core"
+//go:cgo_import_dynamic syscall._tcp_cancel tcp_cancel "nocturne.core"
+//go:cgo_import_dynamic syscall._tcp_status tcp_status "nocturne.core"
+//go:cgo_import_dynamic syscall._tcp_options tcp_options "nocturne.core"
 
-//go:linkname runtime_entersyscall runtime.entersyscall
-func runtime_entersyscall()
+// インポートのスロット（カーネルがエクスポートの番地を書く。cmd/link の ld/nos.go）。
+var (
+	_n_handle_close,
+	_n_handle_kind,
+	_n_document_open,
+	_n_document_read_at,
+	_n_document_write_at,
+	_n_document_size,
+	_n_document_info,
+	_n_document_set_size,
+	_n_document_claim_range,
+	_n_document_release_range,
+	_n_document_commit,
+	_n_document_save,
+	_n_document_append,
+	_n_entry_info,
+	_n_entry_remove,
+	_n_entry_set_modified,
+	_n_entry_move,
+	_n_entry_replace,
+	_n_folder_create,
+	_n_folder_list,
+	_n_folder,
+	_n_folder_set,
+	_n_program_path,
+	_n_user_folder,
+	_n_input,
+	_n_output,
+	_n_log,
+	_n_channel_pair,
+	_n_channel_send,
+	_n_channel_receive,
+	_n_service_connect,
+	_n_app_launch,
+	_n_launch_terminal,
+	_n_app_result,
+	_n_app_stop,
+	_n_app_id,
+	_n_app_open,
+	_n_app_self,
+	_n_app_parent,
+	_n_system_log_open,
+	_n_random,
+	_n_shared_map,
+	_n_memory_release,
+	_n_events_create,
+	_n_events_watch,
+	_n_events_watch_address,
+	_n_events_unwatch,
+	_n_events_wait,
+	_wake_address,
+	_n_net_adapters,
+	_n_net_addresses,
+	_n_net_source,
+	_n_net_endpoints,
+	_udp_open,
+	_udp_send_to,
+	_udp_receive_from,
+	_udp_join,
+	_tcp_connect_start,
+	_tcp_result,
+	_tcp_listen,
+	_tcp_accept,
+	_tcp_send_some,
+	_tcp_recv,
+	_tcp_finish,
+	_tcp_cancel,
+	_tcp_status,
+	_tcp_options uintptr
+)
 
-//go:linkname runtime_exitsyscall runtime.exitsyscall
-func runtime_exitsyscall()
+// call は、中核のライブラリーの関数 fn を、スレッドのスタックへ移って C の呼び方で呼び、rax の値を返す。呼んでいる
+// 間、ほかのゴルーチンが走れる（待ちうる関数に使う）。rawCall は、すぐ戻る関数に使う。どちらも runtime にある
+// （os_nocturne.go）。本体の無い関数なので、引数に unsafe.Pointer から変えた uintptr を書けば、呼び終わるまでその先は
+// 生きている（コンパイラーの uintptr の keepalive）。
+func call(fn, a0, a1, a2, a3, a4, a5 uintptr) uintptr
+
+func rawCall(fn, a0, a1, a2, a3, a4, a5 uintptr) uintptr
+
+// 戻り値の読み方：n_result（int64）は負なら結果コード、n_handle（int32）も負なら結果コード。
+func result(r uintptr) (int64, Errno) {
+	if v := int64(r); v < 0 {
+		return 0, Errno(-v)
+	}
+	return int64(r), 0
+}
+
+func handleResult(r uintptr) (int, error) {
+	if v := int32(r); v < 0 {
+		return -1, Errno(-v)
+	}
+	return int(int32(r)), nil
+}
+
+func boolArg(b bool) uintptr {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// cString は、中核のライブラリーが返す NUL で終わる文字列（プロセスの終わりまで変わらない）。NULL は ""。
+func cString(p uintptr) string {
+	if p == 0 {
+		return ""
+	}
+	n := 0
+	for *(*byte)(unsafe.Pointer(p + uintptr(n))) != 0 {
+		n++
+	}
+	return string(unsafe.Slice((*byte)(unsafe.Pointer(p)), n))
+}
 
 //go:linkname runtime_nanotime runtime.nanotime
 func runtime_nanotime() int64
@@ -296,33 +429,6 @@ func After(d int64) uint64 {
 	return now + uint64(d)
 }
 
-// Syscall makes Nocturne system call n, letting other goroutines run while
-// it blocks. It returns the call's non-negative result, or its result code.
-//
-//go:uintptrkeepalive
-//go:nosplit
-func Syscall(n, a1, a2, a3, a4, a5 uintptr) (r uintptr, err Errno) {
-	runtime_entersyscall()
-	v := rawSyscall(n, a1, a2, a3, a4, a5)
-	runtime_exitsyscall()
-	if v < 0 {
-		return 0, Errno(-v)
-	}
-	return uintptr(v), 0
-}
-
-// RawSyscall is Syscall for calls that return at once.
-//
-//go:uintptrkeepalive
-//go:nosplit
-func RawSyscall(n, a1, a2, a3, a4, a5 uintptr) (r uintptr, err Errno) {
-	v := rawSyscall(n, a1, a2, a3, a4, a5)
-	if v < 0 {
-		return 0, Errno(-v)
-	}
-	return uintptr(v), 0
-}
-
 func errnoErr(e Errno) error {
 	if e == 0 {
 		return nil
@@ -340,13 +446,13 @@ func bytePtr(p []byte) uintptr {
 // ---- handles ----
 
 func Close(h int) error {
-	_, e := RawSyscall(SYS_HANDLE_CLOSE, uintptr(h), 0, 0, 0, 0)
+	_, e := result(rawCall(_n_handle_close, uintptr(h), 0, 0, 0, 0, 0))
 	return errnoErr(e)
 }
 
 // HandleKind returns the KIND_* of handle h.
 func HandleKind(h int) (int, error) {
-	r, e := RawSyscall(SYS_HANDLE_KIND, uintptr(h), 0, 0, 0, 0)
+	r, e := result(rawCall(_n_handle_kind, uintptr(h), 0, 0, 0, 0, 0))
 	return int(r), errnoErr(e)
 }
 
@@ -491,53 +597,26 @@ func Getwd() (string, error) {
 	return FullPath("."), nil
 }
 
-// Chdir changes the app's current folder, which
-// FullPath reads and which the apps it launches inherit.
+// Chdir changes the app's current folder (the core library's n_folder_set), which FullPath reads and which the
+// apps it launches inherit.
 func Chdir(path string) error {
-	var e Entry
-	full := FullPath(path)
-	if err := EntryInfo(full, &e); err != nil {
+	p, err := pathPtr(path)
+	if err != nil {
 		return err
 	}
-	if e.Kind != KIND_FOLDER {
-		return ERR_NOT_FOLDER
-	}
-	folderLock.Lock()
-	folderNow = full
-	folderLock.Unlock()
-	return nil
+	_, e := result(call(_n_folder_set, uintptr(unsafe.Pointer(p)), 0, 0, 0, 0, 0))
+	return errnoErr(e)
 }
 
-// 起動の欄（runtime が持つ）：作業フォルダー、走っているプログラムの文書の完全なパス、このアプリの入力・出力・記録の
-// 流れ（-1 は無い）と、端末へつながる流れ（STREAM_*）。
-func runtime_start() (folder, program string, streams [3]int32, terminal uint32)
-
-// Program は、走っているプログラムの文書の完全なパス（カーネルが起動の時に渡す）。
+// Program は、走っているプログラムの文書の完全なパス（中核のライブラリーの n_program_path）。
 func Program() string {
-	_, program, _, _ := runtime_start()
-	return program
+	return cString(rawCall(_n_program_path, 0, 0, 0, 0, 0, 0))
 }
 
-var (
-	folderLock sync.RWMutex
-	folderNow  string // set by Chdir
-)
-
-// Folder returns the app's current folder: its user's folder until it has one.
+// Folder returns the app's current folder (the core library's n_folder): the folder it was launched in, or the
+// one Chdir set, or its user's folder.
 func Folder() string {
-	folderLock.RLock()
-	folder := folderNow
-	folderLock.RUnlock()
-	if folder == "" {
-		folder, _, _, _ = runtime_start()
-	}
-	if folder == "" {
-		folder = UserFolder()
-	}
-	if folder == "" {
-		folder = `C:\`
-	}
-	return folder
+	return cString(call(_n_folder, 0, 0, 0, 0, 0, 0))
 }
 
 // ---- documents ----
@@ -547,37 +626,33 @@ func DocumentOpen(path string, access int) (h int, err error) {
 	if err != nil {
 		return -1, err
 	}
-	r, e := Syscall(SYS_DOCUMENT_OPEN, uintptr(unsafe.Pointer(p)), uintptr(access), 0, 0, 0)
-	if e != 0 {
-		return -1, e
-	}
-	return int(r), nil
+	return handleResult(call(_n_document_open, uintptr(unsafe.Pointer(p)), uintptr(access), 0, 0, 0, 0))
 }
 
 func DocumentReadAt(h int, b []byte, off int64) (n int, err error) {
-	r, e := Syscall(SYS_DOCUMENT_READ_AT, uintptr(h), uintptr(off), bytePtr(b), uintptr(len(b)), 0)
+	r, e := result(call(_n_document_read_at, uintptr(h), uintptr(off), bytePtr(b), uintptr(len(b)), 0, 0))
 	return int(r), errnoErr(e)
 }
 
 func DocumentWriteAt(h int, b []byte, off int64) (n int, err error) {
-	r, e := Syscall(SYS_DOCUMENT_WRITE_AT, uintptr(h), uintptr(off), bytePtr(b), uintptr(len(b)), 0)
+	r, e := result(call(_n_document_write_at, uintptr(h), uintptr(off), bytePtr(b), uintptr(len(b)), 0, 0))
 	return int(r), errnoErr(e)
 }
 
 func DocumentSize(h int) (int64, error) {
-	r, e := RawSyscall(SYS_DOCUMENT_SIZE, uintptr(h), 0, 0, 0, 0)
-	return int64(r), errnoErr(e)
+	r, e := result(rawCall(_n_document_size, uintptr(h), 0, 0, 0, 0, 0))
+	return r, errnoErr(e)
 }
 
 // DocumentInfo describes the open document h as EntryInfo describes an
 // entry, with no name and the size h reads.
 func DocumentInfo(h int, out *Entry) error {
-	_, e := Syscall(SYS_DOCUMENT_INFO, uintptr(h), uintptr(unsafe.Pointer(out)), unsafe.Sizeof(*out), 0, 0)
+	_, e := result(call(_n_document_info, uintptr(h), uintptr(unsafe.Pointer(out)), 0, 0, 0, 0))
 	return errnoErr(e)
 }
 
 func DocumentSetSize(h int, size int64) error {
-	_, e := Syscall(SYS_DOCUMENT_SET_SIZE, uintptr(h), uintptr(size), 0, 0, 0)
+	_, e := result(call(_n_document_set_size, uintptr(h), uintptr(size), 0, 0, 0, 0))
 	return errnoErr(e)
 }
 
@@ -593,23 +668,20 @@ const (
 // ハンドルの錠だけを締め出す：重なるバイトでは、全部が CLAIM_SHARED のときだけ並ぶ。
 // 同じハンドルが同じ範囲に取り直すと種類が変わる。wait が無く今は取れなければ ERR_NOT_READY。
 func DocumentClaim(h int, offset, length uint64, how int, wait bool) error {
-	w := uintptr(0)
-	if wait {
-		w = 1
-	}
-	_, e := Syscall(SYS_DOCUMENT_CLAIM, uintptr(h), uintptr(offset), uintptr(length), uintptr(how), w)
+	_, e := result(call(_n_document_claim_range, uintptr(h), uintptr(offset), uintptr(length), uintptr(how),
+		boolArg(wait), 0))
 	return errnoErr(e)
 }
 
 // DocumentRelease はハンドルが取った範囲 [offset, offset+length) そのものの錠を返す。
 func DocumentRelease(h int, offset, length uint64) error {
-	_, e := RawSyscall(SYS_DOCUMENT_RELEASE, uintptr(h), uintptr(offset), uintptr(length), 0, 0)
+	_, e := result(rawCall(_n_document_release_range, uintptr(h), uintptr(offset), uintptr(length), 0, 0, 0))
 	return errnoErr(e)
 }
 
 // DocumentCommit saves what was written through h to the medium (COMMIT_*).
 func DocumentCommit(h int, how int) error {
-	_, e := Syscall(SYS_DOCUMENT_COMMIT, uintptr(h), uintptr(how), 0, 0, 0)
+	_, e := result(call(_n_document_commit, uintptr(h), uintptr(how), 0, 0, 0, 0))
 	return errnoErr(e)
 }
 
@@ -619,7 +691,7 @@ func DocumentSave(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	_, e := Syscall(SYS_DOCUMENT_SAVE, uintptr(unsafe.Pointer(p)), bytePtr(data), uintptr(len(data)), 0, 0)
+	_, e := result(call(_n_document_save, uintptr(unsafe.Pointer(p)), bytePtr(data), uintptr(len(data)), 0, 0, 0))
 	return errnoErr(e)
 }
 
@@ -629,7 +701,7 @@ func DocumentAppend(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	_, e := Syscall(SYS_DOCUMENT_APPEND, uintptr(unsafe.Pointer(p)), bytePtr(data), uintptr(len(data)), 0, 0)
+	_, e := result(call(_n_document_append, uintptr(unsafe.Pointer(p)), bytePtr(data), uintptr(len(data)), 0, 0, 0))
 	return errnoErr(e)
 }
 
@@ -638,8 +710,8 @@ func DocumentAppend(path string, data []byte) error {
 // Entry is an entry of a folder, or the entry a path names
 // (struct n_entry). Modified is in wall seconds and ModifiedNs the
 // nanoseconds within that second. ID is the entry itself on C:: it stays
-// with the entry when it moves and is never given to another one. The
-// calls that fill entries pass this size: the kernel writes that much of each.
+// with the entry when it moves and is never given to another one. Owner is the
+// user the name belongs to (0: the system).
 type Entry struct {
 	Name       [256]byte
 	Kind       uint32 // KIND_DOCUMENT, KIND_FOLDER or KIND_DEVICE
@@ -647,6 +719,8 @@ type Entry struct {
 	Size       uint64
 	Modified   int64
 	ID         uint64
+	Owner      uint32
+	_          uint32
 }
 
 // EntryName returns the entry's name.
@@ -663,7 +737,7 @@ func EntryInfo(path string, out *Entry) error {
 	if err != nil {
 		return err
 	}
-	_, e := Syscall(SYS_ENTRY_INFO, uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(out)), unsafe.Sizeof(*out), 0, 0)
+	_, e := result(call(_n_entry_info, uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(out)), 0, 0, 0, 0))
 	return errnoErr(e)
 }
 
@@ -673,7 +747,7 @@ func EntryRemove(path string) error {
 	if err != nil {
 		return err
 	}
-	_, e := Syscall(SYS_ENTRY_REMOVE, uintptr(unsafe.Pointer(p)), 0, 0, 0, 0)
+	_, e := result(call(_n_entry_remove, uintptr(unsafe.Pointer(p)), 0, 0, 0, 0, 0))
 	return errnoErr(e)
 }
 
@@ -684,7 +758,7 @@ func EntrySetModified(path string, wallNs int64) error {
 	if err != nil {
 		return err
 	}
-	_, e := Syscall(SYS_ENTRY_SET_MODIFIED, uintptr(unsafe.Pointer(p)), uintptr(wallNs), 0, 0, 0)
+	_, e := result(call(_n_entry_set_modified, uintptr(unsafe.Pointer(p)), uintptr(wallNs), 0, 0, 0, 0))
 	return errnoErr(e)
 }
 
@@ -698,7 +772,7 @@ func EntryMove(from, to string) error {
 	if err != nil {
 		return err
 	}
-	_, e := Syscall(SYS_ENTRY_MOVE, uintptr(unsafe.Pointer(f)), uintptr(unsafe.Pointer(t)), 0, 0, 0)
+	_, e := result(call(_n_entry_move, uintptr(unsafe.Pointer(f)), uintptr(unsafe.Pointer(t)), 0, 0, 0, 0))
 	return errnoErr(e)
 }
 
@@ -713,7 +787,7 @@ func EntryReplace(from, to string) error {
 	if err != nil {
 		return err
 	}
-	_, e := Syscall(SYS_ENTRY_REPLACE, uintptr(unsafe.Pointer(f)), uintptr(unsafe.Pointer(t)), 0, 0, 0)
+	_, e := result(call(_n_entry_replace, uintptr(unsafe.Pointer(f)), uintptr(unsafe.Pointer(t)), 0, 0, 0, 0))
 	return errnoErr(e)
 }
 
@@ -722,7 +796,7 @@ func FolderCreate(path string) error {
 	if err != nil {
 		return err
 	}
-	_, e := Syscall(SYS_FOLDER_CREATE, uintptr(unsafe.Pointer(p)), 0, 0, 0, 0)
+	_, e := result(call(_n_folder_create, uintptr(unsafe.Pointer(p)), 0, 0, 0, 0, 0))
 	return errnoErr(e)
 }
 
@@ -737,7 +811,7 @@ func FolderList(path string, out []Entry, start int) (int, error) {
 	if len(out) > 0 {
 		first = uintptr(unsafe.Pointer(&out[0]))
 	}
-	r, e := Syscall(SYS_FOLDER_LIST, uintptr(unsafe.Pointer(p)), first, uintptr(len(out)), uintptr(start), unsafe.Sizeof(Entry{}))
+	r, e := result(call(_n_folder_list, uintptr(unsafe.Pointer(p)), first, uintptr(len(out)), uintptr(start), 0, 0))
 	return int(r), errnoErr(e)
 }
 
@@ -746,7 +820,7 @@ func FolderList(path string, out []Entry, start int) (int, error) {
 // ChannelPair makes an unnamed pair of connected channel ends.
 func ChannelPair() (a, b int, err error) {
 	var h [2]int32
-	_, e := RawSyscall(SYS_CHANNEL_PAIR, uintptr(unsafe.Pointer(&h[0])), 0, 0, 0, 0)
+	_, e := result(rawCall(_n_channel_pair, uintptr(unsafe.Pointer(&h[0])), 0, 0, 0, 0, 0))
 	if e != 0 {
 		return -1, -1, e
 	}
@@ -756,7 +830,7 @@ func ChannelPair() (a, b int, err error) {
 // ChannelSend sends b as one message, with an attached document or shared
 // handle (or -1).
 func ChannelSend(h int, b []byte, attach int) (int, error) {
-	_, e := Syscall(SYS_CHANNEL_SEND, uintptr(h), bytePtr(b), uintptr(len(b)), uintptr(attach), 0)
+	_, e := result(call(_n_channel_send, uintptr(h), bytePtr(b), uintptr(len(b)), uintptr(attach), 0, 0))
 	if e != 0 {
 		return 0, e
 	}
@@ -767,71 +841,31 @@ func ChannelSend(h int, b []byte, attach int) (int, error) {
 // size and the handle attached to it (-1 if none).
 func ChannelReceive(h int, b []byte, flags int) (n int, attached int, err error) {
 	var a int32 = -1
-	r, e := Syscall(SYS_CHANNEL_RECEIVE, uintptr(h), bytePtr(b), uintptr(len(b)), uintptr(flags), uintptr(unsafe.Pointer(&a)))
+	r, e := result(call(_n_channel_receive, uintptr(h), bytePtr(b), uintptr(len(b)), uintptr(flags),
+		uintptr(unsafe.Pointer(&a)), 0))
 	return int(r), int(a), errnoErr(e)
 }
 
 // ServiceConnect opens a channel to the system service of this name
 // (n_service_connect).
 func ServiceConnect(name string) (int, error) {
-	b := []byte(name)
-	r, e := Syscall(SYS_SERVICE_CONNECT, bytePtr(b), uintptr(len(b)), 0, 0, 0)
-	if e != 0 {
-		return -1, e
+	p, err := BytePtrFromString(name)
+	if err != nil {
+		return -1, err
 	}
-	return int(r), nil
+	return handleResult(call(_n_service_connect, uintptr(unsafe.Pointer(p)), 0, 0, 0, 0, 0))
 }
 
 // ---- the user ----
 
-// The accounts service's records (common/services_abi.h).
-const (
-	accountsOpSelf       = 2
-	accountsRequestBytes = 336 // struct n_accounts_request
-	accountsReplyBytes   = 192 // struct n_accounts_reply
-	accountsFolderAt     = 96  // account.folder in the reply
-	accountsFolderBytes  = 96
-)
-
-var userFolder struct {
-	once sync.Once
-	path string
-}
-
-// UserFolder is this app's user's folder, which the accounts service names
-// from the kernel's identity of the app, or "" for the system's identity.
+// UserFolder is this app's user's folder, which the accounts service names from the kernel's identity of the app
+// (the core library's n_user_folder), or "" for the system's identity.
 func UserFolder() string {
-	userFolder.once.Do(func() {
-		h, err := ServiceConnect("accounts")
-		if err != nil {
-			return
-		}
-		defer Close(h)
-		var request [accountsRequestBytes]byte
-		request[0] = accountsOpSelf
-		var reply [accountsReplyBytes]byte
-		if _, err := ChannelSend(h, request[:], -1); err != nil {
-			return
-		}
-		n, _, err := ChannelReceive(h, reply[:], 1) // N_CHANNEL_WAIT
-		if err != nil || n != len(reply) {
-			return
-		}
-		for _, b := range reply[:8] { // result: 0 when the user is known
-			if b != 0 {
-				return
-			}
-		}
-		folder := reply[accountsFolderAt : accountsFolderAt+accountsFolderBytes]
-		for i, b := range folder {
-			if b == 0 {
-				folder = folder[:i]
-				break
-			}
-		}
-		userFolder.path = string(folder)
-	})
-	return userFolder.path
+	folder := cString(call(_n_user_folder, 0, 0, 0, 0, 0, 0))
+	if folder == `C:\` {
+		return "" // the core library's answer for the system's identity
+	}
+	return folder
 }
 
 // ---- apps ----
@@ -853,6 +887,7 @@ type launch struct {
 	interrupts  int32  // -1: none
 	grant       int32  // -1: none
 	identity    *byte
+	pinnable    uint64 // 子に分ける固定できる量（0：固定できない）
 }
 
 // The streams of a launch (struct n_launch's terminal, N_STREAM_*).
@@ -861,25 +896,6 @@ const (
 	STREAM_OUTPUT = 2
 	STREAM_LOG    = 4
 )
-
-// terminalStreams says which of the streams given to a new app (input,
-// output, log) reach this app's terminal: those that are this app's own
-// streams that reach it.
-func terminalStreams(given [3]int32) uint32 {
-	_, _, own, terminal := runtime_start()
-	var bits uint32
-	for i, h := range given {
-		if h < 0 {
-			continue
-		}
-		for j, o := range own {
-			if h == o && terminal&(1<<j) != 0 {
-				bits |= 1 << i
-			}
-		}
-	}
-	return bits
-}
 
 func stringPtrs(ss []string) ([]*byte, error) {
 	ptrs := make([]*byte, len(ss)+1)
@@ -897,8 +913,8 @@ func stringPtrs(ss []string) ([]*byte, error) {
 // log (-1: none), and handle i of the new app is handles[i] (-1: none). env
 // holds "NAME=value" strings for a program's getenv, folder its current
 // folder ("": this app's). It reaches this app's terminal through those of
-// its streams that are this app's streams at the terminal. It returns an
-// app handle.
+// its streams that are this app's streams at the terminal (the core library's
+// n_launch_terminal). It returns an app handle.
 func AppLaunch(path string, args, env []string, streams [3]int, handles []int, folder string) (int, error) {
 	p, err := pathPtr(path)
 	if err != nil {
@@ -912,15 +928,6 @@ func AppLaunch(path string, args, env []string, streams [3]int, handles []int, f
 	if err != nil {
 		return -1, err
 	}
-	here, _, _, _ := runtime_start()
-	folderLock.RLock()
-	if folder == "" {
-		folder = folderNow
-	}
-	folderLock.RUnlock()
-	if folder == "" {
-		folder = here
-	}
 	var f *byte
 	if folder != "" {
 		if f, err = pathPtr(folder); err != nil {
@@ -931,10 +938,6 @@ func AppLaunch(path string, args, env []string, streams [3]int, handles []int, f
 	for i, h := range handles {
 		hs[i] = int32(h)
 	}
-	var given [3]int32
-	for i, h := range streams {
-		given[i] = int32(h)
-	}
 	l := launch{
 		arguments:   &a[0],
 		environment: &s[0],
@@ -943,18 +946,14 @@ func AppLaunch(path string, args, env []string, streams [3]int, handles []int, f
 		envLen:      uint32(len(env)),
 		handleLen:   uint32(len(handles)),
 		folder:      f,
-		input:       given[0],
-		output:      given[1],
-		log:         given[2],
-		terminal:    terminalStreams(given),
+		input:       int32(streams[0]),
+		output:      int32(streams[1]),
+		log:         int32(streams[2]),
 		interrupts:  -1,
 		grant:       -1,
 	}
-	r, e := Syscall(SYS_APP_LAUNCH, uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(&l)), 0, 0, 0)
-	if e != 0 {
-		return -1, e
-	}
-	return int(r), nil
+	l.terminal = uint32(rawCall(_n_launch_terminal, uintptr(unsafe.Pointer(&l)), 0, 0, 0, 0, 0))
+	return handleResult(call(_n_app_launch, uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(&l)), 0, 0, 0, 0))
 }
 
 // How an app ended (struct n_app_end of Nocturne's common/abi.h).
@@ -1155,38 +1154,34 @@ func (e *AppEnd) String() string {
 // AppResult waits until the deadline for the app to end and returns how it
 // ended.
 func AppResult(h int, deadline uint64) (end AppEnd, err error) {
-	_, e := Syscall(SYS_APP_RESULT, uintptr(h), uintptr(deadline), uintptr(unsafe.Pointer(&end)), 0, 0)
+	_, e := result(call(_n_app_result, uintptr(h), uintptr(deadline), uintptr(unsafe.Pointer(&end)), 0, 0, 0))
 	return end, errnoErr(e)
 }
 
 // AppStop asks the app to stop; there are no signals.
 func AppStop(h int, flags int) error {
-	_, e := RawSyscall(SYS_APP_STOP, uintptr(h), uintptr(flags), 0, 0, 0)
+	_, e := result(rawCall(_n_app_stop, uintptr(h), uintptr(flags), 0, 0, 0, 0))
 	return errnoErr(e)
 }
 
 // AppID returns the identifier of a running app (0 once it has ended).
 func AppID(h int) (int, error) {
-	r, e := RawSyscall(SYS_APP_ID, uintptr(h), 0, 0, 0, 0)
+	r, e := result(rawCall(_n_app_id, uintptr(h), 0, 0, 0, 0, 0))
 	return int(r), errnoErr(e)
 }
 
 // AppOpen returns a handle on the running app with identifier id.
 func AppOpen(id int) (int, error) {
-	r, e := RawSyscall(SYS_APP_OPEN, uintptr(id), 0, 0, 0, 0)
-	if e != 0 {
-		return -1, e
-	}
-	return int(r), nil
+	return handleResult(rawCall(_n_app_open, uintptr(id), 0, 0, 0, 0, 0))
 }
 
 func Getpid() int {
-	r, _ := RawSyscall(SYS_APP_SELF, 0, 0, 0, 0, 0)
+	r, _ := result(rawCall(_n_app_self, 0, 0, 0, 0, 0, 0))
 	return int(r)
 }
 
 func Getppid() int {
-	r, _ := RawSyscall(SYS_APP_PARENT, 0, 0, 0, 0, 0)
+	r, _ := result(rawCall(_n_app_parent, 0, 0, 0, 0, 0, 0))
 	return int(r)
 }
 
@@ -1211,7 +1206,7 @@ func NsecToTimeval(nsec int64) (tv Timeval) {
 
 // Random fills b from the system's entropy.
 func Random(b []byte) error {
-	_, e := RawSyscall(SYS_RANDOM, bytePtr(b), uintptr(len(b)), 0, 0, 0)
+	_, e := result(rawCall(_n_random, bytePtr(b), uintptr(len(b)), 0, 0, 0, 0))
 	return errnoErr(e)
 }
 
@@ -1226,26 +1221,49 @@ func Getgroups() ([]int, error) { return nil, ERR_UNSUPPORTED }
 // ---- the app ----
 
 // The app's input, output and log streams, the handles its launcher named
-// (struct n_start); -1 for a stream it was not given.
+// (the core library's n_input, n_output and n_log); -1 for a stream it was not given.
 var (
-	Stdin  = startStream(0)
-	Stdout = startStream(1)
-	Stderr = startStream(2)
+	Stdin  = startStream(_n_input)
+	Stdout = startStream(_n_output)
+	Stderr = startStream(_n_log)
 )
 
-func startStream(i int) int {
-	_, _, streams, _ := runtime_start()
-	return int(streams[i])
+func startStream(fn uintptr) int {
+	h, err := handleResult(rawCall(fn, 0, 0, 0, 0, 0, 0))
+	if err != nil {
+		return -1
+	}
+	return h
 }
 
 // SystemLogOpen returns a handle that writes to the system log.
 func SystemLogOpen() (int, error) {
-	r, e := RawSyscall(SYS_SYSTEM_LOG_OPEN, 0, 0, 0, 0, 0)
-	if e != 0 {
-		return -1, e
-	}
-	return int(r), nil
+	return handleResult(rawCall(_n_system_log_open, 0, 0, 0, 0, 0, 0))
 }
+
+// SharedMap maps all of the pages of the shared handle h (bytes is their page-rounded size) with MEMORY_READ or
+// MEMORY_READ_WRITE access, and returns where (n_shared_map). The mapping keeps the pages after h closes;
+// MemoryRelease of the whole mapping ends it.
+func SharedMap(h int, bytes uintptr, access int) (uintptr, error) {
+	var at uintptr
+	_, e := result(call(_n_shared_map, uintptr(h), bytes, uintptr(access), uintptr(unsafe.Pointer(&at)), 0, 0))
+	if e != 0 {
+		return 0, e
+	}
+	return at, nil
+}
+
+// MemoryRelease releases a whole mapping (n_memory_release).
+func MemoryRelease(at, bytes uintptr) error {
+	_, e := result(rawCall(_n_memory_release, at, bytes, 0, 0, 0, 0))
+	return errnoErr(e)
+}
+
+// SharedMap の access（common/abi.h）。
+const (
+	MEMORY_READ       = 1
+	MEMORY_READ_WRITE = 2
+)
 
 // Mkdir is FolderCreate; Nocturne folders have no permission bits.
 func Mkdir(path string, mode uint32) error {
@@ -1256,16 +1274,6 @@ func Mkdir(path string, mode uint32) error {
 type SysProcAttr struct{}
 
 // ---- 事象の列 ----
-
-// 事象の列と番地の待ちの呼出しの番号。
-const (
-	SYS_WAKE_ADDRESS         = 49
-	SYS_EVENTS_CREATE        = 152
-	SYS_EVENTS_WATCH         = 153
-	SYS_EVENTS_UNWATCH       = 154
-	SYS_EVENTS_WATCH_ADDRESS = 155
-	SYS_EVENTS_WAIT          = 157
-)
 
 // handle を見張る関心と、報せの事象（立っている間ずっと報せる）。
 const (
@@ -1285,28 +1293,25 @@ type Event struct {
 
 // EventsCreate は新しい事象の列の handle を返す。
 func EventsCreate() (int, error) {
-	r, e := RawSyscall(SYS_EVENTS_CREATE, 0, 0, 0, 0, 0)
-	if e != 0 {
-		return -1, e
-	}
-	return int(r), nil
+	return handleResult(rawCall(_n_events_create, 0, 0, 0, 0, 0, 0))
 }
 
 // EventsWatch は h が interest のどれかに用意できている間、列 q に token で報せる。
 func EventsWatch(q, h int, interest uint32, token uint64) error {
-	_, e := RawSyscall(SYS_EVENTS_WATCH, uintptr(q), uintptr(h), uintptr(interest), uintptr(token), 0)
+	_, e := result(rawCall(_n_events_watch, uintptr(q), uintptr(h), uintptr(interest), uintptr(token), 0, 0))
 	return errnoErr(e)
 }
 
 // EventsWatchAddress は addr の語が起こされるか expected と違う値になると、列 q に token で一度報せる。
 func EventsWatchAddress(q int, addr *uint32, expected uint32, token uint64) error {
-	_, e := RawSyscall(SYS_EVENTS_WATCH_ADDRESS, uintptr(q), uintptr(unsafe.Pointer(addr)), uintptr(expected), uintptr(token), 0)
+	_, e := result(rawCall(_n_events_watch_address, uintptr(q), uintptr(unsafe.Pointer(addr)), uintptr(expected),
+		uintptr(token), 0, 0))
 	return errnoErr(e)
 }
 
 // EventsUnwatch は token の見張りを外す。
 func EventsUnwatch(q int, token uint64) error {
-	_, e := RawSyscall(SYS_EVENTS_UNWATCH, uintptr(q), uintptr(token), 0, 0, 0)
+	_, e := result(rawCall(_n_events_unwatch, uintptr(q), uintptr(token), 0, 0, 0, 0))
 	return errnoErr(e)
 }
 
@@ -1315,7 +1320,8 @@ func EventsWait(q int, events []Event, deadline uint64) (int, error) {
 	if len(events) == 0 {
 		return 0, ERR_INVALID
 	}
-	r, e := Syscall(SYS_EVENTS_WAIT, uintptr(q), uintptr(unsafe.Pointer(&events[0])), uintptr(len(events)), uintptr(deadline), 0)
+	r, e := result(call(_n_events_wait, uintptr(q), uintptr(unsafe.Pointer(&events[0])), uintptr(len(events)),
+		uintptr(deadline), 0, 0))
 	if e != 0 {
 		return 0, e
 	}
@@ -1324,34 +1330,15 @@ func EventsWait(q int, events []Event, deadline uint64) (int, error) {
 
 // WakeAddress は addr の語を待つ者を count まで（0 は全部）起こし、その語を見張る列に報せる。
 func WakeAddress(addr *uint32, count int) error {
-	_, e := RawSyscall(SYS_WAKE_ADDRESS, uintptr(unsafe.Pointer(addr)), uintptr(count), 0, 0, 0)
+	_, e := result(rawCall(_wake_address, uintptr(unsafe.Pointer(addr)), uintptr(count), 0, 0, 0, 0))
 	return errnoErr(e)
 }
 
 // ---- 網 ----
 
-// 網の呼出しの番号（common/abi.h の網の核の塊、型は common/net_abi.h）。socket は handle（KIND_TCP、KIND_UDP）で、
-// Close が終える。どの呼出しも待たない：ERR_NOT_READY は socket の事象（EVENT_RECEIVABLE、EVENT_SENDABLE）を
-// 事象の列で待てという意味。
-const (
-	SYS_NET_ADAPTERS    = 400
-	SYS_NET_ADDRESSES   = 402
-	SYS_NET_SOURCE      = 407
-	SYS_NET_UDP_OPEN    = 414
-	SYS_NET_UDP_SEND    = 415
-	SYS_NET_UDP_RECEIVE = 416
-	SYS_NET_UDP_JOIN    = 417
-	SYS_NET_TCP_CONNECT = 418
-	SYS_NET_TCP_LISTEN  = 419
-	SYS_NET_TCP_ACCEPT  = 420
-	SYS_NET_TCP_SEND    = 421
-	SYS_NET_TCP_RECEIVE = 422
-	SYS_NET_TCP_FINISH  = 423
-	SYS_NET_TCP_ABORT   = 424
-	SYS_NET_TCP_STATUS  = 425
-	SYS_NET_TCP_OPTIONS = 426
-	SYS_NET_ENDPOINTS   = 430
-)
+// 網（型は common/net_abi.h、関数は中核のライブラリーの n_net_*、udp_*、tcp_*）。socket は handle（KIND_TCP、
+// KIND_UDP）で、Close が終える。ここの関数はどれも待たない：ERR_NOT_READY は socket の事象（EVENT_RECEIVABLE、
+// EVENT_SENDABLE）を事象の列で待てという意味。
 
 // NetIP の族。
 const (
@@ -1416,7 +1403,7 @@ type NetAddress struct {
 // NetAdapters は adapter を全部返す。
 func NetAdapters() ([]NetAdapter, error) {
 	for {
-		n, e := RawSyscall(SYS_NET_ADAPTERS, 0, 0, 0, 0, 0)
+		n, e := result(rawCall(_n_net_adapters, 0, 0, 0, 0, 0, 0))
 		if e != 0 {
 			return nil, e
 		}
@@ -1424,7 +1411,7 @@ func NetAdapters() ([]NetAdapter, error) {
 			return nil, nil
 		}
 		list := make([]NetAdapter, n)
-		m, e := RawSyscall(SYS_NET_ADAPTERS, uintptr(unsafe.Pointer(&list[0])), n, 0, 0, 0)
+		m, e := result(rawCall(_n_net_adapters, uintptr(unsafe.Pointer(&list[0])), uintptr(n), 0, 0, 0, 0))
 		if e != 0 {
 			return nil, e
 		}
@@ -1437,7 +1424,7 @@ func NetAdapters() ([]NetAdapter, error) {
 // NetAddresses は住所の表を全部返す。
 func NetAddresses() ([]NetAddress, error) {
 	for {
-		n, e := RawSyscall(SYS_NET_ADDRESSES, 0, 0, 0, 0, 0)
+		n, e := result(rawCall(_n_net_addresses, 0, 0, 0, 0, 0, 0))
 		if e != 0 {
 			return nil, e
 		}
@@ -1445,7 +1432,7 @@ func NetAddresses() ([]NetAddress, error) {
 			return nil, nil
 		}
 		list := make([]NetAddress, n)
-		m, e := RawSyscall(SYS_NET_ADDRESSES, uintptr(unsafe.Pointer(&list[0])), n, 0, 0, 0)
+		m, e := result(rawCall(_n_net_addresses, uintptr(unsafe.Pointer(&list[0])), uintptr(n), 0, 0, 0, 0))
 		if e != 0 {
 			return nil, e
 		}
@@ -1460,90 +1447,62 @@ func NetAddresses() ([]NetAddress, error) {
 func NetSource(destination *NetIP) (NetIP, uint32, error) {
 	var source NetIP
 	var adapter uint32
-	_, e := RawSyscall(SYS_NET_SOURCE, uintptr(unsafe.Pointer(destination)), uintptr(unsafe.Pointer(&source)),
-		uintptr(unsafe.Pointer(&adapter)), 0, 0)
+	_, e := result(rawCall(_n_net_source, uintptr(unsafe.Pointer(destination)), uintptr(unsafe.Pointer(&source)),
+		uintptr(unsafe.Pointer(&adapter)), 0, 0, 0))
 	return source, adapter, errnoErr(e)
 }
 
 // NetEndpoints は socket の手元と相手の端を書く（どちらも nil 可）。UDP の socket と listener の相手は族が NET_ANY。
 func NetEndpoints(id int, local, remote *NetEndpoint) error {
-	_, e := RawSyscall(SYS_NET_ENDPOINTS, uintptr(id), uintptr(unsafe.Pointer(local)), uintptr(unsafe.Pointer(remote)), 0, 0)
+	_, e := result(rawCall(_n_net_endpoints, uintptr(id), uintptr(unsafe.Pointer(local)), uintptr(unsafe.Pointer(remote)),
+		0, 0, 0))
 	return errnoErr(e)
-}
-
-type netUDPOpen struct {
-	Local   NetEndpoint
-	Adapter uint32
-	Cap     int32
 }
 
 // UDPOpen は local に立つ UDP の socket の handle を返す。族が NET_ANY なら両方の族の全部の住所、住所の bytes が 0
 // ならその族の全部の住所に立ち、port 0 は空いた port を選ぶ。
 func UDPOpen(local *NetEndpoint) (int, error) {
-	open := netUDPOpen{Local: *local, Cap: -1}
-	r, e := RawSyscall(SYS_NET_UDP_OPEN, uintptr(unsafe.Pointer(&open)), 0, 0, 0, 0)
-	if e != 0 {
-		return -1, e
-	}
-	return int(r), nil
-}
-
-type netSend struct {
-	To    NetEndpoint
-	Data  *byte
-	Bytes uint64
+	return handleResult(rawCall(_udp_open, uintptr(unsafe.Pointer(local)), 0, 0, 0, 0, 0))
 }
 
 // UDPSend は b を一つの datagram で to へ送る。送りの輪に入らなければ ERR_NOT_READY。
 func UDPSend(id int, to *NetEndpoint, b []byte) (int, error) {
-	send := netSend{To: *to, Bytes: uint64(len(b))}
-	if len(b) > 0 {
-		send.Data = &b[0]
-	}
-	r, e := RawSyscall(SYS_NET_UDP_SEND, uintptr(id), uintptr(unsafe.Pointer(&send)), 1, 0, 0)
+	r, e := result(rawCall(_udp_send_to, uintptr(id), uintptr(unsafe.Pointer(to)), bytePtr(b), uintptr(len(b)), 0, 0))
 	if e != 0 {
 		return 0, e
 	}
-	if r != 1 {
-		return 0, ERR_NOT_READY
-	}
-	return len(b), nil
+	return int(r), nil
 }
 
+// struct n_net_received
 type netReceived struct {
 	From     NetEndpoint
 	To       NetIP
 	Adapter  uint32
-	reserved uint32
+	Result   int32 // 0 は datagram。負は送った datagram への誤りの知らせ
 	Data     *byte
 	Capacity uint64
 	Bytes    uint64
+	MTU      uint32
+	reserved uint32
 }
 
 // UDPReceive は待たずに一つの datagram を b に受け、datagram の長さ（b より長ければ入った分だけ書いた）と
-// 送り手を返す。無ければ ERR_NOT_READY。
+// 送り手を返す。無ければ ERR_NOT_READY。送った datagram への誤りの知らせ（common/net_abi.h）は、その結果コードと、
+// 送った宛先を返す（socket はそのまま使える）。
 func UDPReceive(id int, b []byte) (int, NetEndpoint, error) {
-	received := netReceived{Capacity: uint64(len(b))}
-	if len(b) > 0 {
-		received.Data = &b[0]
-	}
-	r, e := RawSyscall(SYS_NET_UDP_RECEIVE, uintptr(id), uintptr(unsafe.Pointer(&received)), 1, 0, 0)
+	var received netReceived
+	r, e := result(rawCall(_udp_receive_from, uintptr(id), bytePtr(b), uintptr(len(b)),
+		uintptr(unsafe.Pointer(&received)), 0, 0))
 	if e != 0 {
-		return 0, NetEndpoint{}, e
+		return 0, received.From, e
 	}
-	if r == 0 {
-		return 0, NetEndpoint{}, ERR_NOT_READY
-	}
-	return int(received.Bytes), received.From, nil
+	return int(r), received.From, nil
 }
 
 // UDPJoin は IPv6 の multicast の群に adapter で入る・出る（MLDv2）。adapter が 0 なら group の zone の adapter。
 func UDPJoin(id int, group *NetIP, adapter uint32, enter bool) error {
-	in := uintptr(0)
-	if enter {
-		in = 1
-	}
-	_, e := RawSyscall(SYS_NET_UDP_JOIN, uintptr(id), uintptr(unsafe.Pointer(group)), uintptr(adapter), in, 0)
+	_, e := result(rawCall(_udp_join, uintptr(id), uintptr(unsafe.Pointer(group)), uintptr(adapter), boolArg(enter), 0, 0))
 	return errnoErr(e)
 }
 
@@ -1581,32 +1540,22 @@ type TCPStatus struct {
 // TCPGetStatus は接続の今を返す。
 func TCPGetStatus(id int) (TCPStatus, error) {
 	var status TCPStatus
-	_, e := RawSyscall(SYS_NET_TCP_STATUS, uintptr(id), uintptr(unsafe.Pointer(&status)), 0, 0, 0)
+	_, e := result(rawCall(_tcp_status, uintptr(id), uintptr(unsafe.Pointer(&status)), 0, 0, 0, 0))
 	return status, errnoErr(e)
 }
 
-// TCPResult は握手の行方：立っているか順に閉じたなら nil、握手の途中なら ERR_NOT_READY、ほかは終わったわけ。
+// TCPResult は握手の行方：立っているか順に閉じたなら nil、握手の途中なら ERR_NOT_READY、ほかは終わったわけ
+// （tcp_result）。
 func TCPResult(id int) error {
-	status, err := TCPGetStatus(id)
-	switch {
-	case err != nil:
-		return err
-	case status.State == TCP_SYN_SENT || status.State == TCP_SYN_RECEIVED:
-		return ERR_NOT_READY
-	case status.State == TCP_CLOSED && status.Result < 0:
-		return Errno(-status.Result)
-	}
-	return nil
+	_, e := result(rawCall(_tcp_result, uintptr(id), 0, 0, 0, 0, 0))
+	return errnoErr(e)
 }
 
 // TCPConnect は remote へ <SYN> を出してすぐ接続の handle を返す。local は手元の端（nil はシステムが選ぶ）。
 // 握手の行方は TCPResult が言い、終われば socket は EVENT_SENDABLE。
 func TCPConnect(remote, local *NetEndpoint) (int, error) {
-	r, e := RawSyscall(SYS_NET_TCP_CONNECT, uintptr(unsafe.Pointer(remote)), uintptr(unsafe.Pointer(local)), 0, 0, 0)
-	if e != 0 {
-		return -1, e
-	}
-	return int(r), nil
+	return handleResult(rawCall(_tcp_connect_start, uintptr(unsafe.Pointer(remote)), uintptr(unsafe.Pointer(local)),
+		0, 0, 0, 0))
 }
 
 // TCPListen は local（族が NET_ANY なら両方の族、住所の bytes が 0 ならその族の全部の住所）で受ける listener の
@@ -1615,25 +1564,18 @@ func TCPListen(local *NetEndpoint, backlog int) (int, error) {
 	if backlog < 0 {
 		backlog = 0
 	}
-	r, e := RawSyscall(SYS_NET_TCP_LISTEN, uintptr(unsafe.Pointer(local)), uintptr(backlog), 0, 0, 0)
-	if e != 0 {
-		return -1, e
-	}
-	return int(r), nil
+	return handleResult(rawCall(_tcp_listen, uintptr(unsafe.Pointer(local)), uintptr(backlog), 0, 0, 0, 0))
 }
 
 // TCPAccept は listener の次の立った接続を取り、相手の端を書く。無ければ ERR_NOT_READY。
 func TCPAccept(id int, remote *NetEndpoint) (int, error) {
-	r, e := RawSyscall(SYS_NET_TCP_ACCEPT, uintptr(id), uintptr(unsafe.Pointer(remote)), 0, 0, 0)
-	if e != 0 {
-		return -1, e
-	}
-	return int(r), nil
+	// 期限 0 は待たない（tcp_accept は ERR_NOT_READY を返す）
+	return handleResult(rawCall(_tcp_accept, uintptr(id), uintptr(unsafe.Pointer(remote)), 0, 0, 0, 0))
 }
 
 // TCPSend は b の先頭を送りの輪に入れ、入れた長さを返す（相手が受けた印ではない）。空きが無ければ ERR_NOT_READY。
 func TCPSend(id int, b []byte) (int, error) {
-	r, e := RawSyscall(SYS_NET_TCP_SEND, uintptr(id), bytePtr(b), uintptr(len(b)), 0, 0)
+	r, e := result(rawCall(_tcp_send_some, uintptr(id), bytePtr(b), uintptr(len(b)), 0, 0, 0))
 	if e != 0 {
 		return 0, e
 	}
@@ -1642,7 +1584,8 @@ func TCPSend(id int, b []byte) (int, error) {
 
 // TCPReceive は b に受ける。0 は相手が送り終えた。まだ何も無ければ ERR_NOT_READY。
 func TCPReceive(id int, b []byte) (int, error) {
-	r, e := RawSyscall(SYS_NET_TCP_RECEIVE, uintptr(id), bytePtr(b), uintptr(len(b)), 0, 0)
+	// 期限 0 は待たない（tcp_recv は ERR_NOT_READY を返す）
+	r, e := result(rawCall(_tcp_recv, uintptr(id), bytePtr(b), uintptr(len(b)), 0, 0, 0))
 	if e != 0 {
 		return 0, e
 	}
@@ -1651,13 +1594,13 @@ func TCPReceive(id int, b []byte) (int, error) {
 
 // TCPFinish は送りの輪の後に FIN を送る。受けは相手が終えるまで続き、handle は Close まで呼ぶ側のもの。
 func TCPFinish(id int) error {
-	_, e := RawSyscall(SYS_NET_TCP_FINISH, uintptr(id), 0, 0, 0, 0)
+	_, e := result(rawCall(_tcp_finish, uintptr(id), 0, 0, 0, 0, 0))
 	return errnoErr(e)
 }
 
 // TCPAbort は RST を送って接続を終える。handle は Close まで呼ぶ側のもの。
 func TCPAbort(id int) error {
-	_, e := RawSyscall(SYS_NET_TCP_ABORT, uintptr(id), 0, 0, 0, 0)
+	_, e := result(rawCall(_tcp_cancel, uintptr(id), 0, 0, 0, 0, 0))
 	return errnoErr(e)
 }
 
@@ -1676,13 +1619,13 @@ type TCPOptions struct {
 // TCPGetOptions は接続か listener の今の選びを返す。
 func TCPGetOptions(id int) (TCPOptions, error) {
 	var o TCPOptions
-	_, e := RawSyscall(SYS_NET_TCP_OPTIONS, uintptr(id), 0, uintptr(unsafe.Pointer(&o)), 0, 0)
+	_, e := result(rawCall(_tcp_options, uintptr(id), 0, uintptr(unsafe.Pointer(&o)), 0, 0, 0))
 	return o, errnoErr(e)
 }
 
 // TCPSetOptions は選びを置く。
 func TCPSetOptions(id int, o *TCPOptions) error {
-	_, e := RawSyscall(SYS_NET_TCP_OPTIONS, uintptr(id), uintptr(unsafe.Pointer(o)), 0, 0, 0)
+	_, e := result(rawCall(_tcp_options, uintptr(id), uintptr(unsafe.Pointer(o)), 0, 0, 0, 0))
 	return errnoErr(e)
 }
 

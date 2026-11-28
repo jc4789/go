@@ -7,8 +7,8 @@ package sysrand
 
 import "syscall"
 
-// read fills b from the system's entropy (SYS_RANDOM), which fills the
-// whole buffer or fails.
+// read fills b from the system's entropy (the core library's n_random), which
+// fills the whole buffer or fails.
 func read(b []byte) error {
 	return syscall.Random(b)
 }

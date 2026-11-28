@@ -1583,6 +1583,30 @@ func (b *Builder) linkActionID(a *Action) cache.ActionID {
 
 // printLinkerConfig prints the linker config into the hash h,
 // as part of the computation of a linker-related action ID.
+// nosLinkLibraries は、リンカーが読むリンクの入力のライブラリー：ldflags の -nlib（--nlib、=付きも）、無ければ
+// nos.DefaultLibraries。
+func nosLinkLibraries(ldflags []string) []string {
+	var paths []string
+	for i := 0; i < len(ldflags); i++ {
+		name, value, hasValue := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(ldflags[i], "-"), "-"), "=")
+		if name != "nlib" || !strings.HasPrefix(ldflags[i], "-") {
+			continue
+		}
+		if !hasValue {
+			if i+1 == len(ldflags) {
+				break
+			}
+			i++
+			value = ldflags[i]
+		}
+		paths = append(paths, value)
+	}
+	if len(paths) == 0 {
+		paths = nos.DefaultLibraries()
+	}
+	return paths
+}
+
 func (b *Builder) printLinkerConfig(h io.Writer, p *load.Package) {
 	switch cfg.BuildToolchainName {
 	default:
@@ -1612,6 +1636,14 @@ func (b *Builder) printLinkerConfig(h io.Writer, p *load.Package) {
 
 		// GO_EXTLINK_ENABLED controls whether the external linker is used.
 		fmt.Fprintf(h, "GO_EXTLINK_ENABLED=%s\n", cfg.Getenv("GO_EXTLINK_ENABLED"))
+
+		// Nocturne のイメージの要求とインポートは、リンクの入力のライブラリー（リンカーの -nlib、無ければ
+		// nos.DefaultLibraries）の中身で決まる。
+		if cfg.Goos == "nocturne" && p != nil {
+			for _, path := range nosLinkLibraries(p.Internal.Ldflags) {
+				fmt.Fprintf(h, "nlib %q %s\n", path, b.fileHash(path))
+			}
+		}
 
 		// TODO(rsc): Do cgo settings and flags need to be included?
 		// Or external linker settings and flags?

@@ -14,7 +14,9 @@ import (
 	"internal/nos"
 	"maps"
 	"math"
+	"os"
 	"slices"
+	"strings"
 )
 
 // Nocturne のプログラムは .NOS のイメージ（Nocturne のソースの common/nos.h。規則と理由は docs/nos.md）。
@@ -30,6 +32,12 @@ import (
 // 足す。足す所は R_ADDR の 8 byte の値で、リロケーションを持つ読み取り専用のデータは relro（UseRelro）が
 // RELOCATED（Segrelrodata）へ移す。コードは RIP 相対で、TLS は FS からの決まった差（R_TLS_LE）なので、CODE と
 // CONSTANT はリロケーションを持たない。
+//
+// OS の機能は、リンクの入力のライブラリー（-nlib の .NLIB。既定は nos.DefaultLibraries）のエクスポートを、インポート
+// で使う（docs/records/nos-20261127/sekkei.md の 2.10）。インポートは、runtime と syscall の
+// //go:cgo_import_dynamic <Go の変数> <エクスポートの名前> "<プロバイダー>" が名指す 8 byte の Go の変数で、
+// donos がその変数を RELOCATED の中のスロットの並び（.nosimports）に置き、asmbNos が IMPORTS に書く。カーネルは、
+// スロットのページに初めてアクセスがあった時に、エクスポートの番地をスロットに書く。コードはスロットを読んで呼ぶ。
 
 const (
 	nosPage        = 4096
@@ -39,14 +47,160 @@ const (
 	NOSHEADR = 2 * nosPage
 )
 
-// Nocturne の ABI（Nocturne のソースの common/abi.h）：このフォークの runtime と syscall が書かれた世代
-// （N_ABI_GENERATION）と、入口の像の溝の数（N_ENTRY_SLOTS）。イメージは REQUIRES の nocturne.abi で要求し、
-// カーネルは major が違うか、minor が自分の N_ENTRY_SLOTS より大きいイメージを起こさない（docs/nos.md の 5.4）。
-// 世代が上がったら、runtime と syscall の呼出しの番号と構造体を common/abi.h と照らしてから、ここを上げる。
-const (
-	nocturneABIGeneration = 26
-	nocturneABIEntrySlots = 501
-)
+// nosLibraries は、リンクの入力のライブラリー（-nlib）のパス。
+type nosLibraries []string
+
+func (l *nosLibraries) String() string     { return strings.Join(*l, ",") }
+func (l *nosLibraries) Set(s string) error { *l = append(*l, s); return nil }
+
+var flagNlib nosLibraries
+
+// nosLink は、donos が決めたインポートの結び付け。asmbNos が REQUIRES と IMPORTS に書く。
+var nosLink struct {
+	requires []nosRequire // 名前の byte の昇順
+	imports  []nosImport  // スロットの昇順
+}
+
+// nosRequire は、要求するプロバイダー一つ（struct nos_provider の REQUIRES の項）。
+type nosRequire struct {
+	name                string
+	major, minor, built uint32
+}
+
+// nosImport は、インポート一つ：スロットの Go の変数、要求の番号、エクスポートの名前、弱いか。
+type nosImport struct {
+	s        loader.Sym
+	provider uint32
+	name     string
+	weak     bool
+}
+
+// donos は、インポートを結ぶ（dodata より前）。
+//   - リンクの入力のライブラリーの PROVIDES、EXPORTS、FORWARDS を読み、インポートの名前を、プロバイダーの
+//     エクスポートか転送の項に引く。無ければエラー（弱いインポートは、無くてもよい）。
+//   - 要求の minor は強いインポートの since の最大、built はライブラリーの PROVIDES の minor（sekkei.md の 2.2）。
+//     プロセスのランタイム（NOS_PROVIDER_PROCESS）のプロバイダーは、インポートが無くても要求する（2.11）。
+//   - インポートの Go の変数を、RELOCATED に置く .nosimports の内側のシンボル（8 byte ずつ）にする。カーネルが
+//     書いた後、スロットは読み取り専用になる。
+//
+// 弱いインポートは、//go:cgo_import_dynamic の名前の後ろに #weak を付ける（エクスポートが無ければ、スロットは 0）。
+func (ctxt *Link) donos() {
+	ldr := ctxt.loader
+	paths := []string(flagNlib)
+	if len(paths) == 0 {
+		paths = nos.DefaultLibraries()
+	}
+	offered := map[string]nos.Offered{}
+	var process []string
+	for _, path := range paths {
+		for _, o := range nosReadLibrary(path) {
+			if _, dup := offered[o.Name]; dup {
+				Exitf(".NOS：プロバイダー %s を二つのライブラリーが提供する（%s）", o.Name, path)
+			}
+			offered[o.Name] = o
+			if o.Flags&nos.ProviderProcess != 0 {
+				process = append(process, o.Name)
+			}
+		}
+	}
+	if len(process) != 1 {
+		Exitf(".NOS：リンクの入力のライブラリー（-nlib）に、プロセスのランタイム（NOS_PROVIDER_PROCESS）のプロバイダーが "+
+			"%d ある（中核のライブラリー core.NLIB を一つ渡す）", len(process))
+	}
+	required := map[string]*nosRequire{}
+	need := func(name string) *nosRequire {
+		r := required[name]
+		if r == nil {
+			o := offered[name]
+			r = &nosRequire{name: name, major: o.Major, built: o.Minor}
+			required[name] = r
+		}
+		return r
+	}
+	need(process[0])
+
+	var imports []nosImport
+	for s := loader.Sym(1); s < loader.Sym(ldr.NSym()); s++ {
+		if !ldr.AttrReachable(s) || ldr.SymType(s) != sym.SDYNIMPORT {
+			continue
+		}
+		provider, name := ldr.SymDynimplib(s), ldr.SymExtname(s)
+		weak := false
+		switch v := ldr.SymDynimpvers(s); v {
+		case "":
+		case "weak":
+			weak = true
+		default:
+			ldr.Errorf(s, ".NOS：インポート %s の印 #%s を知らない（#weak だけ）", name, v)
+			continue
+		}
+		o, ok := offered[provider]
+		if !ok {
+			ldr.Errorf(s, ".NOS：インポート %s のプロバイダー %q を提供するライブラリーが、リンクの入力（-nlib）に無い", name, provider)
+			continue
+		}
+		offer, ok := o.Symbols[name]
+		if !ok && !weak {
+			ldr.Errorf(s, ".NOS：%s（%d.%d）は %s をエクスポートしない", provider, o.Major, o.Minor, name)
+			continue
+		}
+		r := need(provider)
+		if ok && !weak {
+			r.minor = max(r.minor, offer.Since)
+		}
+		imports = append(imports, nosImport{s: s, name: name, weak: weak})
+	}
+	exitIfErrors()
+
+	names := slices.Sorted(maps.Keys(required)) // 名前の byte の昇順（Go の文字列の比べ）
+	index := map[string]uint32{}
+	for i, name := range names {
+		index[name] = uint32(i)
+		nosLink.requires = append(nosLink.requires, *required[name])
+	}
+	for i := range imports {
+		imports[i].provider = index[ldr.SymDynimplib(imports[i].s)]
+	}
+	slices.SortFunc(imports, func(a, b nosImport) int {
+		return cmp.Or(cmp.Compare(a.provider, b.provider), cmp.Compare(a.name, b.name), cmp.Compare(a.s, b.s))
+	})
+	if len(imports) == 0 {
+		return
+	}
+	slots := ldr.CreateSymForUpdate(".nosimports", 0)
+	slots.SetType(sym.SELFRELROSECT)
+	slots.SetAlign(8)
+	for i, imp := range imports {
+		su := ldr.MakeSymbolUpdater(imp.s)
+		su.SetType(sym.SRODATA)
+		su.SetSize(8)
+		su.SetValue(int64(8 * i))
+		slots.AddInteriorSym(imp.s)
+	}
+	slots.SetSize(int64(8 * len(imports)))
+	nosLink.imports = imports
+}
+
+// nosReadLibrary は、リンクの入力のライブラリーが提供するプロバイダー。
+func nosReadLibrary(path string) []nos.Offered {
+	f, err := os.Open(path)
+	if err != nil {
+		Exitf(".NOS：リンクの入力のライブラリーを開けない：%v", err)
+	}
+	defer f.Close()
+	images, err := nos.Images(f)
+	if err != nil || len(images) == 0 || images[0].Kind != nos.KindLibrary {
+		Exitf(".NOS：%s はライブラリー（.NLIB）でない：%v", path, err)
+	}
+	if len(images) != 1 || images[0].Slice.Machine != nos.MachineX86_64 {
+		Exitf(".NOS：%s に x86-64 のイメージが一つでない", path)
+	}
+	offered, err := images[0].Provides()
+	if err != nil {
+		Exitf(".NOS：%s のプロバイダーとエクスポートを読めない：%v", path, err)
+	}
+	return offered
+}
 
 // nosTable は、書くテーブル一つ。
 type nosTable struct {
@@ -62,13 +216,10 @@ func asmbNos(ctxt *Link) {
 	}
 	segs, regions := nosRegions()
 	tables := map[uint32]*nosTable{}
-	nosRelocationTables(tables, regions, nosBaseRelocations(ctxt))
+	relocations := nosBaseRelocations(ctxt)
+	nosRelocationTables(tables, regions, relocations)
 	exitIfErrors()
-	tables[nos.TableStrings] = &nosTable{data: []byte(nos.ProviderABI + "\x00")}
-	requires := nos.Provider{Name: 0, Major: nocturneABIGeneration, Minor: nocturneABIEntrySlots,
-		Built: nocturneABIEntrySlots}
-	tables[nos.TableRequires] = &nosTable{flags: nos.TableCritical, entryBytes: uint32(binary.Size(requires)),
-		data: nosEncode(nil, requires)}
+	nosImportTables(ctxt, tables, regions, relocations)
 	if !*FlagS {
 		nosNameTables(ctxt, tables)
 	}
@@ -125,6 +276,10 @@ func asmbNos(ctxt *Link) {
 		Align:       nosAlign(segs),
 		Span:        uint64(Rnd(int64(last.Address+last.MemoryBytes), nosPage)),
 		Entry:       nosEntry(ctxt, regions),
+		// プログラムの TLS：runtime.tlsg（g）だけで、テンプレートを持たない（0 で始まる）。中核のライブラリーが
+		// スレッドごとに [TP - 8, TP) に置き、コードは -8(FS) で読む（Tlsoffset。sekkei.md の 2.6）。
+		TLSBytes: uint64(-ctxt.Tlsoffset),
+		TLSAlign: uint64(-ctxt.Tlsoffset),
 	}
 	out.SeekSet(0)
 	out.Write(nosEncode(nosEncode(nil, file), slice))
@@ -261,6 +416,58 @@ func nosBaseRelocations(ctxt *Link) []uint64 {
 		}
 	}
 	return out
+}
+
+// nosImportTables は STRINGS、REQUIRES、IMPORTS（donos が決めた結び付け）。スロットは RELOCATED の中にあり、
+// ベースリロケーションを持たない（relocations はベースリロケーションの番地の昇順）。
+func nosImportTables(ctxt *Link, tables map[uint32]*nosTable, regions []nos.Region, relocations []uint64) {
+	ldr := ctxt.loader
+	var strs []byte
+	offsets := map[string]uint32{}
+	str := func(s string) uint32 {
+		off, ok := offsets[s]
+		if !ok {
+			off = uint32(len(strs))
+			offsets[s] = off
+			strs = append(append(strs, s...), 0)
+		}
+		return off
+	}
+	var requires []byte
+	for _, r := range nosLink.requires {
+		requires = nosEncode(requires, nos.Provider{Name: str(r.name), Major: r.major, Minor: r.minor, Built: r.built})
+	}
+	var imports []byte
+	for _, imp := range nosLink.imports {
+		slot := uint64(ldr.SymValue(imp.s))
+		in := false
+		for _, r := range regions {
+			if r.Kind == nos.RegionRelocated && slot >= r.Address && slot+8 <= r.Address+r.FileBytes {
+				in = true
+			}
+		}
+		if !in || slot%8 != 0 {
+			ldr.Errorf(imp.s, ".NOS：インポート %s のスロット（%#x）が RELOCATED の中の 8 に揃う所にない", imp.name, slot)
+			continue
+		}
+		if i, _ := slices.BinarySearch(relocations, slot-7); i < len(relocations) && relocations[i] < slot+8 {
+			ldr.Errorf(imp.s, ".NOS：インポート %s のスロット（%#x）にベースリロケーションがある", imp.name, slot)
+			continue
+		}
+		var flags uint32
+		if imp.weak {
+			flags = nos.ImportWeak
+		}
+		imports = nosEncode(imports, nos.Import{Slot: slot, Provider: imp.provider, Name: str(imp.name), Flags: flags})
+	}
+	exitIfErrors()
+	tables[nos.TableStrings] = &nosTable{data: strs}
+	tables[nos.TableRequires] = &nosTable{flags: nos.TableCritical, entryBytes: uint32(binary.Size(nos.Provider{})),
+		data: requires}
+	if len(imports) != 0 {
+		tables[nos.TableImports] = &nosTable{flags: nos.TableCritical, entryBytes: uint32(binary.Size(nos.Import{})),
+			data: imports}
+	}
 }
 
 // nosRelocationTables は RELOCATIONS と RELOCATION_DATA（docs/nos.md の 5.3）：リージョンごとの run が、

@@ -3,8 +3,9 @@
 
 // Package nos は、Nocturne の実行ファイル形式 .NOS（Nocturne のソースの common/nos.h。規則と理由は docs/nos.md）
 // のうち、Go のツールが使う部分を持つ：形の定数と構造体、イメージのスライスを読む View、イメージのハッシュ
-// （docs/nos.md の 5.9）。イメージを書くのは cmd/link（ld/nos.go）で、読むのは cmd/link、cmd/internal/buildid、
-// debug/buildinfo。数値は little endian で、構造体は common/nos.h の同じ名前の struct と同じ並び。
+// （docs/nos.md の 5.9）、リンクの入力のライブラリーが提供するプロバイダーとエクスポート（Provides）。イメージを
+// 書くのは cmd/link（ld/nos.go）で、読むのは cmd/link、cmd/go、cmd/internal/buildid、debug/buildinfo。数値は
+// little endian で、構造体は common/nos.h の同じ名前の struct と同じ並び。
 //
 // 読むのは、この包みを使う側が頼る形だけ：全部の規則の確かめは、Nocturne の common/nos_read.c（カーネルと nos
 // の道具）が行う。
@@ -15,6 +16,7 @@ import (
 	"errors"
 	"internal/saferio"
 	"io"
+	"runtime"
 )
 
 // Magic はファイルの先頭の 8 byte（NOS_MAGIC_BYTES）。
@@ -39,6 +41,9 @@ const (
 	RegionBytes        = 40
 	RelocationRunBytes = 24
 	ProviderBytes      = 16
+	ImportBytes        = 24
+	ExportBytes        = 16
+	ForwardBytes       = 16
 	NameBytes          = 24
 
 	HashSHA256 = 1 // enum nos_hash：hash の先頭 32 byte
@@ -57,12 +62,24 @@ const (
 	TableRelocations    = 2
 	TableRelocationData = 3
 	TableRequires       = 4
+	TableImports        = 5
+	TableProvides       = 6
+	TableExports        = 7
 	TableNames          = 11
 	TableNameStrings    = 12
+	TableForwards       = 15
 
 	RelocateAdd64 = 1 // enum nos_relocate：その 8 byte の値にベースを足す
 
-	ProviderABI = "nocturne.abi" // NOS_PROVIDER_ABI：カーネルの ABI。プログラムとライブラリーが要求する
+	// プロバイダーの旗（PROVIDES の flags）
+	ProviderProcess = 1 // NOS_PROVIDER_PROCESS：プロセスのランタイム。SINGLE も立つ
+	ProviderSingle  = 2 // NOS_PROVIDER_SINGLE：プロセスに一つ
+
+	ImportWeak = 1 // NOS_IMPORT_WEAK：要求の minor を上げず、エクスポートが無ければ slot に 0 を書く
+
+	// エクスポートの旗
+	ExportReplaceable = 1 // NOS_EXPORT_REPLACEABLE
+	ExportExclusive   = 2 // NOS_EXPORT_EXCLUSIVE
 )
 
 // File は struct nos_file（コンテナのヘッダー）。
@@ -159,6 +176,34 @@ type Provider struct {
 	Reserved uint32
 }
 
+// Import は struct nos_import：slot に、プロバイダー provider（REQUIRES の番号）の名前 name のエクスポートの番地と
+// addend の和を、マップする側が書く。
+type Import struct {
+	Slot     uint64 // ベースからのオフセット。8 に揃う
+	Addend   int64
+	Provider uint32 // REQUIRES の番号
+	Name     uint32 // STRINGS の中のオフセット
+	Flags    uint32 // ImportWeak
+	Reserved uint32
+}
+
+// Export は struct nos_export。
+type Export struct {
+	Address  uint64 // ベースからのオフセット
+	Provider uint32 // PROVIDES の番号
+	Name     uint32 // STRINGS の中のオフセット
+	Since    uint32 // このシンボルが現れた、プロバイダーの minor
+	Flags    uint32 // ExportReplaceable、ExportExclusive
+}
+
+// Forward は struct nos_forward：転送のエクスポート。
+type Forward struct {
+	Provider uint32 // PROVIDES の番号
+	Name     uint32 // STRINGS の中のオフセット
+	Target   uint32 // REQUIRES の番号
+	Since    uint32
+}
+
 // Name は struct nos_name：関数一つ。
 type Name struct {
 	Start uint64 // ベースからのオフセット
@@ -184,6 +229,7 @@ var errBroken = errors.New("nos: .NOS のファイルが壊れている")
 // View は、.NOS のファイルの一つのイメージのスライス。
 type View struct {
 	r       io.ReaderAt
+	Kind    uint32 // ファイルの kind（KindProgram など）
 	Slice   Slice
 	Head    Image    // ヘッダーの、この包みが知る部分
 	Regions []Region // アドレスの昇順
@@ -215,6 +261,7 @@ func Images(r io.ReaderAt) ([]*View, error) {
 		if err != nil {
 			return nil, err
 		}
+		v.Kind = f.Kind
 		views = append(views, v)
 	}
 	return views, nil
@@ -362,4 +409,148 @@ func (v *View) Data(address uint64) (*io.SectionReader, error) {
 		}
 	}
 	return nil, errors.New("nos: アドレスがリージョンのファイルの中のデータにない")
+}
+
+// Offered は、ライブラリーのイメージが提供するプロバイダー一つ：名前と版と旗（PROVIDES）と、名前ごとのエクスポートと
+// 転送の項（EXPORTS、FORWARDS）。リンカーはこれでインポートを結び、要求（REQUIRES）の minor と built を決める。
+type Offered struct {
+	Name         string
+	Major, Minor uint32
+	Flags        uint32
+	Symbols      map[string]Offer
+}
+
+// Offer は、提供するシンボル一つ。
+type Offer struct {
+	Since   uint32 // 現れた minor
+	Flags   uint32 // エクスポートの旗。転送の項は 0
+	Forward bool   // 転送の項（行き先はライブラリーの要求のプロバイダーの同じ名前）
+}
+
+// Provides は、ライブラリーのイメージが提供するプロバイダーを、PROVIDES の順に返す。並びと名前の重なりの全部の
+// 規則は読み込み側（common/nos_read.c）が確かめる。ここが確かめるのは、読む項がテーブルとスライスの中にあり、名前が
+// STRINGS の中で終わることだけ。
+func (v *View) Provides() ([]Offered, error) {
+	strs, err := v.tableData(TableStrings, 0)
+	if err != nil {
+		return nil, err
+	}
+	provides, err := v.tableData(TableProvides, ProviderBytes)
+	if err != nil {
+		return nil, err
+	}
+	var out []Offered
+	if err := v.records(TableProvides, provides, func(b []byte) error {
+		var p Provider
+		decodeRecord(b, &p)
+		name, err := cstring(strs, p.Name)
+		if err != nil {
+			return err
+		}
+		out = append(out, Offered{Name: name, Major: p.Major, Minor: p.Minor, Flags: p.Flags, Symbols: map[string]Offer{}})
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	exports, err := v.tableData(TableExports, ExportBytes)
+	if err != nil {
+		return nil, err
+	}
+	if err := v.records(TableExports, exports, func(b []byte) error {
+		var e Export
+		decodeRecord(b, &e)
+		name, err := cstring(strs, e.Name)
+		if err != nil || uint64(e.Provider) >= uint64(len(out)) {
+			return errBroken
+		}
+		out[e.Provider].Symbols[name] = Offer{Since: e.Since, Flags: e.Flags}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	forwards, err := v.tableData(TableForwards, ForwardBytes)
+	if err != nil {
+		return nil, err
+	}
+	if err := v.records(TableForwards, forwards, func(b []byte) error {
+		var f Forward
+		decodeRecord(b, &f)
+		name, err := cstring(strs, f.Name)
+		if err != nil || uint64(f.Provider) >= uint64(len(out)) {
+			return errBroken
+		}
+		out[f.Provider].Symbols[name] = Offer{Since: f.Since, Forward: true}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// tableData は、種類 typ のテーブルの中身。無ければ nil。entryBytes が 0 でなければ、項の大きさがそれ以上であること
+// を確かめる。
+func (v *View) tableData(typ uint32, entryBytes uint32) ([]byte, error) {
+	for _, t := range v.Tables {
+		if t.Type != typ {
+			continue
+		}
+		if entryBytes != 0 && t.EntryBytes < entryBytes || !within(t.Offset, t.Bytes, v.Slice.Bytes) {
+			return nil, errBroken
+		}
+		return readAt(v.r, v.Slice.Offset+t.Offset, t.Bytes)
+	}
+	return nil, nil
+}
+
+// records は、種類 typ のテーブルの中身 data を、項ごとに fn へ渡す。
+func (v *View) records(typ uint32, data []byte, fn func([]byte) error) error {
+	if data == nil {
+		return nil
+	}
+	var size uint64
+	for _, t := range v.Tables {
+		if t.Type == typ {
+			size = uint64(t.EntryBytes)
+		}
+	}
+	if size == 0 || uint64(len(data))%size != 0 {
+		return errBroken
+	}
+	for at := uint64(0); at < uint64(len(data)); at += size {
+		if err := fn(data[at : at+size]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// decodeRecord は、項 b を x（common/nos.h の struct の Go の写し）に読む。項が x より短ければ、足りない後ろの欄は
+// 0（拡張の規則で、古い項の知らない欄）。
+func decodeRecord(b []byte, x any) {
+	full := make([]byte, binary.Size(x))
+	copy(full, b)
+	binary.Decode(full, binary.LittleEndian, x)
+}
+
+// cstring は、STRINGS の offset からの NUL で終わる名前。
+func cstring(strs []byte, offset uint32) (string, error) {
+	if uint64(offset) >= uint64(len(strs)) {
+		return "", errBroken
+	}
+	for i := int(offset); i < len(strs); i++ {
+		if strs[i] == 0 {
+			return string(strs[offset:i]), nil
+		}
+	}
+	return "", errBroken
+}
+
+// DefaultLibraries は、リンクの入力のライブラリー（cmd/link の -nlib）を渡さない時に使うもの：Nocturne の上で
+// 組む時の、SDK の中核のライブラリー。ほかの OS の上では無い（-nlib で渡す）。cmd/link と cmd/go（リンクの結果の
+// cache の鍵にライブラリーの中身を含める）が同じものを使う。
+func DefaultLibraries() []string {
+	if runtime.GOOS == "nocturne" {
+		return []string{`C:\Nocturne\SDK\Lib\core.NLIB`}
+	}
+	return nil
 }

@@ -11,7 +11,7 @@ import (
 )
 
 // FD serializes the users of a Nocturne handle. Nocturne calls block in
-// the system (syscall.Syscall lets other goroutines run meanwhile); there
+// the system (package syscall lets other goroutines run meanwhile); there
 // is no poller, so deadlines are not supported.
 type FD struct {
 	// Lock sysfd and serialize access to Read and Write methods.

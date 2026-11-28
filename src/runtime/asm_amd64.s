@@ -1,4 +1,5 @@
 // Copyright 2009 The Go Authors. All rights reserved.
+// Copyright 2026 Nocturne contributors.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
@@ -241,6 +242,11 @@ needtls:
 	// skip TLS setup on OpenBSD
 	JMP ok
 #endif
+#ifdef GOOS_nocturne
+	// Nocturne は TLS を設定しない：FS の基底は中核のライブラリーのもので、このスレッドのプログラムの TLS
+	// （g の場所 -8(FS)）は中核のライブラリーが作ってある。
+	JMP ok
+#else
 
 #ifdef GOOS_windows
 	CALL	runtime·wintls(SB)
@@ -256,6 +262,7 @@ needtls:
 	CMPQ	AX, $0x123
 	JEQ 2(PC)
 	CALL	runtime·abort(SB)
+#endif
 ok:
 	// set the per-goroutine and per-mach "registers"
 	get_tls(BX)
