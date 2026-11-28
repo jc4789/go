@@ -254,6 +254,7 @@ const (
 //go:cgo_import_dynamic syscall._n_channel_send n_channel_send "nocturne.core"
 //go:cgo_import_dynamic syscall._n_channel_receive n_channel_receive "nocturne.core"
 //go:cgo_import_dynamic syscall._n_service_connect n_service_connect "nocturne.core"
+//go:cgo_import_dynamic syscall._n_cap_find n_cap_find "nocturne.core"
 //go:cgo_import_dynamic syscall._n_app_launch n_app_launch "nocturne.core"
 //go:cgo_import_dynamic syscall._n_launch_terminal n_launch_terminal "nocturne.core"
 //go:cgo_import_dynamic syscall._n_app_result n_app_result "nocturne.core"
@@ -324,6 +325,7 @@ var (
 	_n_channel_send,
 	_n_channel_receive,
 	_n_service_connect,
+	_n_cap_find,
 	_n_app_launch,
 	_n_launch_terminal,
 	_n_app_result,
@@ -954,6 +956,17 @@ func AppLaunch(path string, args, env []string, streams [3]int, handles []int, f
 	}
 	l.terminal = uint32(rawCall(_n_launch_terminal, uintptr(unsafe.Pointer(&l)), 0, 0, 0, 0, 0))
 	return handleResult(call(_n_app_launch, uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(&l)), 0, 0, 0, 0))
+}
+
+// 能力の種類（Nocturne の common/authority_abi.h の enum n_cap）。
+const (
+	// 実行できる記憶を新しく作る権利：C:\Nocturne と C:\Programs の外の文書の起動、コードの領域、文書からの読み込み。
+	CAP_EXECUTE = 17
+)
+
+// CapFind は、このアプリが持つ kind の能力のハンドルを返す。持たなければ ERR_NOT_FOUND。
+func CapFind(kind int) (int, error) {
+	return handleResult(rawCall(_n_cap_find, uintptr(kind), 0, 0, 0, 0, 0))
 }
 
 // How an app ended (struct n_app_end of Nocturne's common/abi.h).

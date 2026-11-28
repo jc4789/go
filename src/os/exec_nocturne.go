@@ -25,7 +25,8 @@ func (stopSignal) Signal()          {}
 // startProcess launches the program with AppLaunch. attr.Files[0], [1] and
 // [2] are the new app's input, output and log streams, and attr.Files[3+i]
 // its handle i (none for a nil File or DevNull); attr.Dir becomes its
-// current folder.
+// current folder. 実行できる記憶を新しく作る権利を持てば、ハンドルの最後に
+// それも渡す。
 func startProcess(name string, argv []string, attr *ProcAttr) (p *Process, err error) {
 	env := attr.Env
 	if env == nil {
@@ -58,6 +59,11 @@ func startProcess(name string, argv []string, attr *ProcAttr) (p *Process, err e
 			handles = append(handles, given(f))
 		}
 	}
+	// 実行できる記憶を新しく作る権利（syscall.CAP_EXECUTE）を持てば、それも渡す（中核のライブラリーの run_wait と
+	// n_program_run と同じ）：go run と go test は利用者のフォルダーで組んだプログラムを起動し、その起動は権利を要る。
+	// 子のハンドルの番号は attr.Files の順のままで、権利は最後に置く（持たなければ負：空き）。
+	execute, _ := syscall.CapFind(syscall.CAP_EXECUTE)
+	handles = append(handles, execute)
 	h, e := syscall.AppLaunch(name, argv, env, streams, handles, folder)
 	for _, f := range attr.Files {
 		// the handles must stay open until the launch has copied them
