@@ -192,6 +192,7 @@ var _ = runtime.KeepAlive
 //go:cgo_import_dynamic internal/nocturne/core._n_memory_address_end n_memory_address_end "nocturne.core"
 //go:cgo_import_dynamic internal/nocturne/core._n_heap_usage n_heap_usage "nocturne.core"
 //go:cgo_import_dynamic internal/nocturne/core._n_code_create n_code_create "nocturne.core"
+//go:cgo_import_dynamic internal/nocturne/core._n_code_allowed n_code_allowed "nocturne.core"
 //go:cgo_import_dynamic internal/nocturne/core._n_code_install n_code_install "nocturne.core"
 //go:cgo_import_dynamic internal/nocturne/core._n_code_remove n_code_remove "nocturne.core"
 //go:cgo_import_dynamic internal/nocturne/core._n_code_place n_code_place "nocturne.core"
@@ -587,6 +588,7 @@ var (
 	_n_memory_address_end,
 	_n_heap_usage,
 	_n_code_create,
+	_n_code_allowed,
 	_n_code_install,
 	_n_code_remove,
 	_n_code_place,
@@ -9047,8 +9049,8 @@ func ImageUsers(document Document, ids []uint64) (_v0 uint64, _err error) {
 }
 
 // ベースが base のイメージの、プロバイダー provider のエクスポート name の番地（転送のエクスポートは行き先の番地）。
-// provider が空なら、イメージの中を名前だけで引く（名前が二つのプロバイダーにあれば not_found）。nocturne.abi の
-// シンボルは返さない。
+// provider が空なら、イメージの中を名前だけで引き、名前が二つのプロバイダーにあれば invalid（無いことと分け、呼ぶ側が
+// provider を名指して引き直せるようにする）。nocturne.abi のシンボルは返さない。
 func n_image_symbol(base uint64, provider unsafe.Pointer, provider_bytes uint64, name unsafe.Pointer, name_bytes uint64) int64 {
 	var _f contractFrame
 	_f.fn = _n_image_symbol
@@ -9064,8 +9066,8 @@ func n_image_symbol(base uint64, provider unsafe.Pointer, provider_bytes uint64,
 }
 
 // ベースが base のイメージの、プロバイダー provider のエクスポート name の番地（転送のエクスポートは行き先の番地）。
-// provider が空なら、イメージの中を名前だけで引く（名前が二つのプロバイダーにあれば not_found）。nocturne.abi の
-// シンボルは返さない。
+// provider が空なら、イメージの中を名前だけで引き、名前が二つのプロバイダーにあれば invalid（無いことと分け、呼ぶ側が
+// provider を名指して引き直せるようにする）。nocturne.abi のシンボルは返さない。
 func ImageSymbol(base uint64, provider string, name string) (_v0 uint64, _err error) {
 	_r := n_image_symbol(base, unsafe.Pointer(unsafe.StringData(provider)), uint64(len(provider)), unsafe.Pointer(unsafe.StringData(name)), uint64(len(name)))
 	if _r < 0 {
@@ -9151,9 +9153,10 @@ func ImageRange(base uint64, range_ *Range) (_err error) {
 }
 
 // 締め切りのスレッドの前に、範囲の並びのページを作って固定する：CODE と CONSTANT、RELOCATED と DATA の私的なページ、DATA の
-// 0 の部分と、それらを写すページの表。作る分はプロセスの記憶の約束に、固定する分は区画の固定できる量に数え、どちらかを
-// 超えるか記憶が足りなければ失敗する。どれかのイメージの外の頁を含む範囲は invalid で、何も固定しない。固定は
-// image_release かプロセスの終わりまで続く。
+// 0 の部分と、それらをマップするページの表。新しく固定する頁は区画の固定できる量に数える。作る頁はアクセスと同じ道で
+// 約束（memory_commit）の外の空きから取り、約束を持つほかの頁の frame を減らさない。固定できる量を超えるか、作る頁と
+// その頁の表の frame が今空いていなければ no_memory で、何も固定しない。どれかのイメージの外の頁を含む範囲は invalid で、
+// 何も固定しない。固定は image_release かプロセスの終わりまで続く。
 func n_image_prepare(ranges unsafe.Pointer, ranges_count uint64) int64 {
 	var _f contractFrame
 	_f.fn = _n_image_prepare
@@ -9165,9 +9168,10 @@ func n_image_prepare(ranges unsafe.Pointer, ranges_count uint64) int64 {
 }
 
 // 締め切りのスレッドの前に、範囲の並びのページを作って固定する：CODE と CONSTANT、RELOCATED と DATA の私的なページ、DATA の
-// 0 の部分と、それらを写すページの表。作る分はプロセスの記憶の約束に、固定する分は区画の固定できる量に数え、どちらかを
-// 超えるか記憶が足りなければ失敗する。どれかのイメージの外の頁を含む範囲は invalid で、何も固定しない。固定は
-// image_release かプロセスの終わりまで続く。
+// 0 の部分と、それらをマップするページの表。新しく固定する頁は区画の固定できる量に数える。作る頁はアクセスと同じ道で
+// 約束（memory_commit）の外の空きから取り、約束を持つほかの頁の frame を減らさない。固定できる量を超えるか、作る頁と
+// その頁の表の frame が今空いていなければ no_memory で、何も固定しない。どれかのイメージの外の頁を含む範囲は invalid で、
+// 何も固定しない。固定は image_release かプロセスの終わりまで続く。
 func ImagePrepare(ranges []Range) (_err error) {
 	_r := n_image_prepare(unsafe.Pointer(unsafe.SliceData(ranges)), uint64(len(ranges)))
 	if _r < 0 {
@@ -9964,6 +9968,23 @@ func CodeCreate(reservation uint64, bytes uint64) (_v0 Code, _err error) {
 		return
 	}
 	_v0 = _result
+	return
+}
+
+// このプロセスがコードの領域を作れるか：実行できる記憶を新しく作る権利を持つか。持たなければ code_create と code_place は
+// denied で断る。問いだけで、領域も予約も作らない。
+func n_code_allowed() uint8 {
+	var _f contractFrame
+	_f.fn = _n_code_allowed
+	contractCall(unsafe.Pointer(&_f))
+	return uint8(_f.ret)
+}
+
+// このプロセスがコードの領域を作れるか：実行できる記憶を新しく作る権利を持つか。持たなければ code_create と code_place は
+// denied で断る。問いだけで、領域も予約も作らない。
+func CodeAllowed() (_v0 bool) {
+	_r := n_code_allowed()
+	_v0 = _r != 0
 	return
 }
 
@@ -13557,29 +13578,34 @@ func SettingDeclare(declarations []SettingDecl) (_v0 SettingReason, _err error) 
 	return
 }
 
-// 領域の持ち主（システムのサービス）になる：専用の接続を開いて領域の鍵の宣言を送り、そのチャネルを返す。接続を閉じれば
-// 持ち主でなくなる。適用の依頼は setting_owner_take で取る。
-func n_setting_owner_open(declarations unsafe.Pointer, declarations_count uint64, declarations_element_bytes uint64, result unsafe.Pointer) int64 {
+// 領域の持ち主（システムのサービス）になる：専用の接続を開いて領域の鍵の宣言を送り、settings が宣言の全部を受け入れるまで
+// until まで待って、そのチャネルを返す。戻った後は、ほかのプログラムがその鍵を読み書きできる（依存する者を起動してよいと
+// 知らせる service_ready はこの後に呼ぶ）。宣言は順に入り、断られた宣言があればその結果コードで失敗して接続を閉じる。
+// 接続を閉じれば持ち主でなくなる。適用の依頼は setting_owner_take で取る。
+func n_setting_owner_open(declarations unsafe.Pointer, declarations_count uint64, declarations_element_bytes uint64, until uint64, result unsafe.Pointer) int64 {
 	var _f contractFrame
 	_f.fn = _n_setting_owner_open
 	_f.ints[0] = uintptr(declarations)
 	_f.ints[1] = uintptr(declarations_count)
 	_f.ints[2] = uintptr(declarations_element_bytes)
-	_f.ints[3] = uintptr(result)
+	_f.ints[3] = uintptr(until)
+	_f.ints[4] = uintptr(result)
 	contractCall(unsafe.Pointer(&_f))
 	runtime.KeepAlive(declarations)
 	runtime.KeepAlive(result)
 	return int64(_f.ret)
 }
 
-// 領域の持ち主（システムのサービス）になる：専用の接続を開いて領域の鍵の宣言を送り、そのチャネルを返す。接続を閉じれば
-// 持ち主でなくなる。適用の依頼は setting_owner_take で取る。
-func SettingOwnerOpen(declarations []SettingDecl) (_v0 Channel, _err error) {
+// 領域の持ち主（システムのサービス）になる：専用の接続を開いて領域の鍵の宣言を送り、settings が宣言の全部を受け入れるまで
+// until まで待って、そのチャネルを返す。戻った後は、ほかのプログラムがその鍵を読み書きできる（依存する者を起動してよいと
+// 知らせる service_ready はこの後に呼ぶ）。宣言は順に入り、断られた宣言があればその結果コードで失敗して接続を閉じる。
+// 接続を閉じれば持ち主でなくなる。適用の依頼は setting_owner_take で取る。
+func SettingOwnerOpen(declarations []SettingDecl, until uint64) (_v0 Channel, _err error) {
 	for _i := range declarations {
 		declarations[_i].Bytes = uint32(unsafe.Sizeof(declarations[_i]))
 	}
 	var _result Channel
-	_r := n_setting_owner_open(unsafe.Pointer(unsafe.SliceData(declarations)), uint64(len(declarations)), uint64(unsafe.Sizeof(SettingDecl{})), unsafe.Pointer(&_result))
+	_r := n_setting_owner_open(unsafe.Pointer(unsafe.SliceData(declarations)), uint64(len(declarations)), uint64(unsafe.Sizeof(SettingDecl{})), until, unsafe.Pointer(&_result))
 	if _r < 0 {
 		_err = Error(-_r)
 		return
@@ -13588,7 +13614,8 @@ func SettingOwnerOpen(declarations []SettingDecl) (_v0 Channel, _err error) {
 	return
 }
 
-// 機械の事実が変わって鍵の範囲や選べる値やこの機械で効くかが変わった時、同じ接続から宣言し直す。答えは待たない。
+// 機械の事実が変わって鍵の範囲や選べる値やこの機械で効くかが変わった時、同じ接続から宣言し直す。答えは待たず、
+// setting_owner_take が受ける。
 func n_setting_owner_declare(owner Channel, declarations unsafe.Pointer, declarations_count uint64, declarations_element_bytes uint64) int64 {
 	var _f contractFrame
 	_f.fn = _n_setting_owner_declare
@@ -13601,7 +13628,8 @@ func n_setting_owner_declare(owner Channel, declarations unsafe.Pointer, declara
 	return int64(_f.ret)
 }
 
-// 機械の事実が変わって鍵の範囲や選べる値やこの機械で効くかが変わった時、同じ接続から宣言し直す。答えは待たない。
+// 機械の事実が変わって鍵の範囲や選べる値やこの機械で効くかが変わった時、同じ接続から宣言し直す。答えは待たず、
+// setting_owner_take が受ける。
 func SettingOwnerDeclare(owner Channel, declarations []SettingDecl) (_err error) {
 	for _i := range declarations {
 		declarations[_i].Bytes = uint32(unsafe.Sizeof(declarations[_i]))
