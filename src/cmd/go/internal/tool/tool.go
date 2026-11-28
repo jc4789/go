@@ -166,7 +166,7 @@ func listTools(ld *modload.Loader, ctx context.Context) {
 
 		// Unify presentation by going to lower case.
 		// If it's windows, don't show the .exe suffix.
-		name = strings.TrimSuffix(strings.ToLower(name), cfg.ToolExeSuffix())
+		name = strings.TrimSuffix(strings.ToLower(name), strings.ToLower(cfg.ToolExeSuffix()))
 
 		// The tool directory used by gccgo will have other binaries
 		// in addition to go tools. Only display go tools here.
