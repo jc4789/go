@@ -4869,6 +4869,7 @@ const (
 
 // ハンドルを閉じる。置き換えの形で開いた文書は、閉じると保存する。
 //go:nosplit
+//go:noinline
 func n_handle_close(handle n_handle) int64 {
 	var _f contractFrame
 	_f.fn = _n_handle_close
@@ -4880,6 +4881,7 @@ func n_handle_close(handle n_handle) int64 {
 // メッセージが系の記録に足されるチャネル。開いた者が admin 以上なら、channel_receive で記録の本文も受ける（最初の受け
 // 取りの時にカーネルが持つ一番古い記録から）。
 //go:nosplit
+//go:noinline
 func n_system_log_open(result unsafe.Pointer) int64 {
 	var _f contractFrame
 	_f.fn = _n_system_log_open
@@ -4890,6 +4892,7 @@ func n_system_log_open(result unsafe.Pointer) int64 {
 
 // 起動の引数の数。
 //go:nosplit
+//go:noinline
 func n_argument_count() uint64 {
 	var _f contractFrame
 	_f.fn = _n_argument_count
@@ -4899,6 +4902,7 @@ func n_argument_count() uint64 {
 
 // index 番目の引数を text にコピーし、全部の byte の数を返す。
 //go:nosplit
+//go:noinline
 func n_argument(index uint64, text unsafe.Pointer, text_capacity uint64) int64 {
 	var _f contractFrame
 	_f.fn = _n_argument
@@ -4911,6 +4915,7 @@ func n_argument(index uint64, text unsafe.Pointer, text_capacity uint64) int64 {
 
 // 起動の環境の項（"NAME=value"）の数。
 //go:nosplit
+//go:noinline
 func n_environment_count() uint64 {
 	var _f contractFrame
 	_f.fn = _n_environment_count
@@ -4920,6 +4925,7 @@ func n_environment_count() uint64 {
 
 // index 番目の環境の項を text にコピーし、全部の byte の数を返す。
 //go:nosplit
+//go:noinline
 func n_environment(index uint64, text unsafe.Pointer, text_capacity uint64) int64 {
 	var _f contractFrame
 	_f.fn = _n_environment
@@ -4932,6 +4938,7 @@ func n_environment(index uint64, text unsafe.Pointer, text_capacity uint64) int6
 
 // このアプリの記録の流れ。
 //go:nosplit
+//go:noinline
 func n_log(result unsafe.Pointer) int64 {
 	var _f contractFrame
 	_f.fn = _n_log
@@ -4943,6 +4950,7 @@ func n_log(result unsafe.Pointer) int64 {
 // data を一つのメッセージとして送る。attach（負は無し）は文書、共有のページ、能力、GPU の fence と buffer、チャネルの端の
 // どれかのハンドルで、メッセージと一緒に渡り、相手に新しいハンドルとして着く。
 //go:nosplit
+//go:noinline
 func n_channel_send(channel n_channel, data unsafe.Pointer, data_count uint64, attach n_handle) int64 {
 	var _f contractFrame
 	_f.fn = _n_channel_send
@@ -4957,6 +4965,7 @@ func n_channel_send(channel n_channel, data unsafe.Pointer, data_count uint64, a
 // メッセージを一つ受けて data にコピーし、その byte の数を返す。メッセージが data より大きければ、受けずに大きさだけを返す
 // （discard を除く）。添え物は attached に着き、無ければ -1。メッセージが無ければ not_ready。
 //go:nosplit
+//go:noinline
 func n_channel_receive(channel n_channel, data unsafe.Pointer, data_capacity uint64, attached unsafe.Pointer, options n_channel_receive_options) int64 {
 	var _f contractFrame
 	_f.fn = _n_channel_receive
@@ -4971,6 +4980,7 @@ func n_channel_receive(channel n_channel, data unsafe.Pointer, data_capacity uin
 
 // メッセージが来るか、相手が全部閉じるか、until まで待つ。
 //go:nosplit
+//go:noinline
 func n_channel_wait(channel n_channel, until uint64) int64 {
 	var _f contractFrame
 	_f.fn = _n_channel_wait
@@ -4982,6 +4992,7 @@ func n_channel_wait(channel n_channel, until uint64) int64 {
 
 // パスの文書を開く。
 //go:nosplit
+//go:noinline
 func n_document_open(path unsafe.Pointer, path_bytes uint64, access n_document_access, result unsafe.Pointer) int64 {
 	var _f contractFrame
 	_f.fn = _n_document_open
@@ -4995,6 +5006,7 @@ func n_document_open(path unsafe.Pointer, path_bytes uint64, access n_document_a
 
 // offset へ data を書き、書いた byte の数を返す。
 //go:nosplit
+//go:noinline
 func n_document_write_at(document n_document, offset uint64, data unsafe.Pointer, data_count uint64) int64 {
 	var _f contractFrame
 	_f.fn = _n_document_write_at
@@ -5008,6 +5020,7 @@ func n_document_write_at(document n_document, offset uint64, data unsafe.Pointer
 
 // このハンドルが読む大きさ。
 //go:nosplit
+//go:noinline
 func n_document_size(document n_document, result unsafe.Pointer) int64 {
 	var _f contractFrame
 	_f.fn = _n_document_size
@@ -5019,6 +5032,7 @@ func n_document_size(document n_document, result unsafe.Pointer) int64 {
 
 // CPU の数。
 //go:nosplit
+//go:noinline
 func n_cpu_info(processors unsafe.Pointer) int64 {
 	var _f contractFrame
 	_f.fn = _n_cpu_info
@@ -5029,6 +5043,7 @@ func n_cpu_info(processors unsafe.Pointer) int64 {
 
 // 系の乱数の溜めから data を埋め、書いた byte の数を返す。
 //go:nosplit
+//go:noinline
 func n_random(data unsafe.Pointer, data_capacity uint64) int64 {
 	var _f contractFrame
 	_f.fn = _n_random
@@ -5040,6 +5055,7 @@ func n_random(data unsafe.Pointer, data_capacity uint64) int64 {
 
 // 予約か共有の写像の全体を返す（一部は invalid）。
 //go:nosplit
+//go:noinline
 func n_memory_release(address uint64, bytes uint64) int64 {
 	var _f contractFrame
 	_f.fn = _n_memory_release
@@ -5051,6 +5067,7 @@ func n_memory_release(address uint64, bytes uint64) int64 {
 
 // shared_create と同じだが、頁はどのマップする側が初めて触れても 0 で埋まる。
 //go:nosplit
+//go:noinline
 func n_shared_reserve(bytes uint64, result unsafe.Pointer) int64 {
 	var _f contractFrame
 	_f.fn = _n_shared_reserve
@@ -5062,6 +5079,7 @@ func n_shared_reserve(bytes uint64, result unsafe.Pointer) int64 {
 
 // 全部のページ（bytes は頁へ切り上げた大きさ）を read か read_write でマップし、マップした番地を返す。
 //go:nosplit
+//go:noinline
 func n_shared_map(shared n_shared, bytes uint64, access n_memory_access) int64 {
 	var _f contractFrame
 	_f.fn = _n_shared_map
@@ -5075,6 +5093,7 @@ func n_shared_map(shared n_shared, bytes uint64, access n_memory_access) int64 {
 // アプリの番地の空間とハンドルを分け合うスレッドを作り、その番号（0 でない）を返す。stack_bytes は stack の大きさの下限
 // （0 は 256 KiB）で、頁は初めて触れた時に与えられる。数の上限は無く、番地の空間と空きの記憶が限る。
 //go:nosplit
+//go:noinline
 func n_thread_create(main uintptr, context unsafe.Pointer, stack_bytes uint64) int64 {
 	var _f contractFrame
 	_f.fn = _n_thread_create
@@ -5087,6 +5106,7 @@ func n_thread_create(main uintptr, context unsafe.Pointer, stack_bytes uint64) i
 
 // 誰も thread_join しないと言う。終わったスレッドの記録はすぐ片付く。
 //go:nosplit
+//go:noinline
 func n_thread_detach(thread uint32) int64 {
 	var _f contractFrame
 	_f.fn = _n_thread_detach
@@ -5097,6 +5117,7 @@ func n_thread_detach(thread uint32) int64 {
 
 // 呼んだスレッドの番号。
 //go:nosplit
+//go:noinline
 func n_thread_id() uint32 {
 	var _f contractFrame
 	_f.fn = _n_thread_id
@@ -5106,6 +5127,7 @@ func n_thread_id() uint32 {
 
 // 呼んだスレッドの stack の番地の範囲 [low, high)。
 //go:nosplit
+//go:noinline
 func n_thread_stack_bounds(low unsafe.Pointer, high unsafe.Pointer) int64 {
 	var _f contractFrame
 	_f.fn = _n_thread_stack_bounds
@@ -5118,6 +5140,7 @@ func n_thread_stack_bounds(low unsafe.Pointer, high unsafe.Pointer) int64 {
 // 番地 address の 4 byte の語が expected の間、until まで眠る。起こすのは wake_address。語が expected でなくなっていれば
 // not_ready、アプリが止められれば stopped。
 //go:nosplit
+//go:noinline
 func n_wait_on_address(address uint64, expected uint32, until uint64) int64 {
 	var _f contractFrame
 	_f.fn = _n_wait_on_address
@@ -5130,6 +5153,7 @@ func n_wait_on_address(address uint64, expected uint32, until uint64) int64 {
 
 // 番地 address で待つスレッドを count まで起こし（0 は全部）、起こした数を返す。
 //go:nosplit
+//go:noinline
 func n_wake_address(address uint64, count uint32) int64 {
 	var _f contractFrame
 	_f.fn = _n_wake_address
@@ -5141,6 +5165,7 @@ func n_wake_address(address uint64, count uint32) int64 {
 
 // ほかのスレッドへ CPU を譲る。
 //go:nosplit
+//go:noinline
 func n_yield() {
 	var _f contractFrame
 	_f.fn = _n_yield
@@ -5149,6 +5174,7 @@ func n_yield() {
 
 // until まで眠る。締め切りに着くと timeout で戻る。アプリが止められれば stopped。
 //go:nosplit
+//go:noinline
 func n_sleep_until(until uint64) int64 {
 	var _f contractFrame
 	_f.fn = _n_sleep_until
@@ -5159,6 +5185,7 @@ func n_sleep_until(until uint64) int64 {
 
 // 単調時計：機械が眠る間は止まる。締め切りはどれもこの時計の上にある。
 //go:nosplit
+//go:noinline
 func n_clock_monotonic() uint64 {
 	var _f contractFrame
 	_f.fn = _n_clock_monotonic
@@ -5168,6 +5195,7 @@ func n_clock_monotonic() uint64 {
 
 // 壁時計（1970-01-01T00:00:00Z からの ns）。
 //go:nosplit
+//go:noinline
 func n_clock_wall() int64 {
 	var _f contractFrame
 	_f.fn = _n_clock_wall
