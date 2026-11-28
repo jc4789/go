@@ -9,6 +9,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"internal/nocturne/core"
 	"syscall"
 )
 
@@ -30,7 +31,7 @@ func (sd *sysDialer) dialTCP(ctx context.Context, laddr, raddr *TCPAddr) (*TCPCo
 	return sd.doDialTCP(ctx, laddr, raddr)
 }
 
-// doDialTCP は <SYN> を出し（TCPConnect）、握手の終わりを ctx の期限まで待つ。laddr があればその手元の端から繋ぐ。
+// doDialTCP は <SYN> を出し（core.TcpConnect）、握手の終わりを ctx の期限まで待つ。laddr があればその手元の端から繋ぐ。
 func (sd *sysDialer) doDialTCP(ctx context.Context, laddr, raddr *TCPAddr) (*TCPConn, error) {
 	switch sd.network {
 	case "tcp", "tcp4", "tcp6":
@@ -44,7 +45,7 @@ func (sd *sysDialer) doDialTCP(ctx context.Context, laddr, raddr *TCPAddr) (*TCP
 	if err != nil {
 		return nil, err
 	}
-	var from *syscall.NetEndpoint
+	var from *core.NetEndpoint
 	if laddr != nil {
 		// どの住所でもない手元の住所は、システムが宛先へ送る元を選ぶ
 		e, err := bindEndpoint(sd.network, laddr.IP, laddr.Zone, laddr.Port)
@@ -56,17 +57,17 @@ func (sd *sysDialer) doDialTCP(ctx context.Context, laddr, raddr *TCPAddr) (*TCP
 	if err := ctx.Err(); err != nil {
 		return nil, mapErr(err)
 	}
-	id, err := syscall.TCPConnect(&to, from)
+	tcp, err := core.TcpConnect(&to, from)
 	if err != nil {
 		return nil, os.NewSyscallError("connect", err)
 	}
-	fd := newFD(sd.network, id, false, nil, nil)
+	fd := newFD(sd.network, int(tcp), false, nil, nil)
 	if err := fd.connect(ctx); err != nil {
 		fd.Close()
 		return nil, err
 	}
-	var local, remote syscall.NetEndpoint
-	if err := syscall.NetEndpoints(id, &local, &remote); err != nil {
+	var local, remote core.NetEndpoint
+	if err := core.NetEndpoints(core.Handle(tcp), &local, &remote); err != nil {
 		fd.Close()
 		return nil, wrapSyscallError("getsockname", err)
 	}
@@ -93,7 +94,7 @@ func (ln *TCPListener) file() (*os.File, error) {
 	return nil, syscall.ENOTSUP
 }
 
-// listenTCP はカーネルの受動の open（RFC 9293、TCPListen）。"tcp" のどの住所でもない住所は両方の族で受ける。
+// listenTCP はカーネルの受動の open（RFC 9293、core.TcpListen）。"tcp" のどの住所でもない住所は両方の族で受ける。
 func (sl *sysListener) listenTCP(ctx context.Context, laddr *TCPAddr) (*TCPListener, error) {
 	switch sl.network {
 	case "tcp", "tcp4", "tcp6":
@@ -107,13 +108,14 @@ func (sl *sysListener) listenTCP(ctx context.Context, laddr *TCPAddr) (*TCPListe
 	if err != nil {
 		return nil, err
 	}
-	id, err := syscall.TCPListen(&at, maxListenerBacklog())
+	tcp, err := core.TcpListen(&at, uint32(maxListenerBacklog()))
 	if err != nil {
 		return nil, os.NewSyscallError("listen", err)
 	}
+	id := int(tcp)
 	local, err := localEndpoint(id)
 	if err != nil {
-		syscall.Close(id)
+		core.HandleClose(core.Handle(tcp))
 		return nil, err
 	}
 	fd := newFD(sl.network, id, false, tcpAddrOf(local), nil)

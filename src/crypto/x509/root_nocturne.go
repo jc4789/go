@@ -5,14 +5,21 @@
 
 package x509
 
-// Possible certificate files; stop after finding one. Nocturne keeps the
-// roots it trusts, the ones its browser trusts, in C:\Nocturne\Certificates.
-// SSL_CERT_FILE and SSL_CERT_DIR name others.
-var certFiles = []string{
-	`C:\Nocturne\Certificates\ca-bundle.crt`,
-}
+import "internal/nocturne/core"
 
-var certDirectories []string
+// Nocturne が信じるルート証明書は、系の証明書のフォルダー（core.CertificatesFolder）の文書。SSL_CERT_FILE と
+// SSL_CERT_DIR がほかを名指す。
+var certFiles []string
+
+var certDirectories = certificatesFolder()
+
+func certificatesFolder() []string {
+	folder, err := core.Text(core.CertificatesFolder)
+	if err != nil || folder == "" {
+		return nil
+	}
+	return []string{folder}
+}
 
 func (c *Certificate) systemVerify(opts *VerifyOptions) (chains [][]*Certificate, err error) {
 	return nil, nil

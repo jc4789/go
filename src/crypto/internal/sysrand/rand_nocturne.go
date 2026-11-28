@@ -5,10 +5,10 @@
 
 package sysrand
 
-import "syscall"
+import "internal/nocturne/core"
 
-// read fills b from the system's entropy (the core library's n_random), which
-// fills the whole buffer or fails.
+// read は b を系の乱数で埋める（core.Random は全部を埋めるか失敗する）。
 func read(b []byte) error {
-	return syscall.Random(b)
+	_, err := core.Random(b)
+	return err
 }

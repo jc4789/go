@@ -31,7 +31,7 @@ func sameFile(fs1, fs2 *fileStat) bool {
 	e1, ok1 := fs1.sys.(*syscall.Entry)
 	e2, ok2 := fs2.sys.(*syscall.Entry)
 	if ok1 && ok2 {
-		return e1.ID == e2.ID
+		return e1.Id == e2.Id
 	}
 	return fs1.path != "" && fs1.path == fs2.path
 }

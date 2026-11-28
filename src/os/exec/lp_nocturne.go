@@ -7,10 +7,10 @@ package exec
 
 import (
 	"errors"
+	"internal/nocturne/core"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"syscall"
 )
 
 // ErrNotFound is the error resulting if a path search failed to find an executable file.
@@ -30,7 +30,7 @@ func findExecutable(file string) error {
 }
 
 // lookPath は、Nocturne のランチャーと同じくプログラムを探す：フォルダーを持たない名前は、パッケージが宣言する
-// コマンドの名前（syscall.FindProgram）で、PATH は無い。ほかの名前は今のフォルダーの中か、完全なパス。
+// コマンドの名前（core.FindProgram）で、PATH は無い。ほかの名前は今のフォルダーの中か、完全なパス。
 func lookPath(file string) (string, error) {
 	if err := validateLookPath(filepath.Clean(file)); err != nil {
 		return "", &Error{file, err}
@@ -41,7 +41,7 @@ func lookPath(file string) (string, error) {
 		}
 		return file, nil
 	}
-	path, err := syscall.FindProgram(file)
+	path, err := core.Text(func(b []byte) (uint64, error) { return core.FindProgram(file, b) })
 	if err != nil {
 		return "", &Error{file, ErrNotFound}
 	}

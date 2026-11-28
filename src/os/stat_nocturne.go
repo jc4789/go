@@ -4,15 +4,26 @@
 package os
 
 import (
+	"internal/bytealg"
 	"internal/filepathlite"
+	"internal/nocturne/core"
 	"syscall"
 	"time"
 )
 
+// entryName is the name of the entry (the rest of the field is 0).
+func entryName(e *core.Entry) string {
+	n := bytealg.IndexByte(e.Name[:], 0)
+	if n < 0 {
+		n = len(e.Name)
+	}
+	return string(e.Name[:n])
+}
+
 // fileInfoFromEntry describes the entry at full path path. Nocturne
 // entries have no permission bits; the mode shows what an app may do.
-func fileInfoFromEntry(e *syscall.Entry, path string) *fileStat {
-	name := e.EntryName()
+func fileInfoFromEntry(e *core.Entry, path string) *fileStat {
+	name := entryName(e)
 	if name == "" {
 		name = filepathlite.Base(path)
 	}
@@ -24,10 +35,10 @@ func fileInfoFromEntry(e *syscall.Entry, path string) *fileStat {
 		sys:     e,
 	}
 	switch e.Kind {
-	case syscall.KIND_FOLDER:
+	case core.KindFolder:
 		fs.mode = ModeDir | 0777
 		fs.size = 0
-	case syscall.KIND_DEVICE:
+	case core.KindDevice:
 		fs.mode = ModeDevice | 0666
 	default:
 		fs.mode = 0666
@@ -47,9 +58,12 @@ func statNolog(name string) (FileInfo, error) {
 	if name == DevNull {
 		return &fileStat{name: DevNull, path: DevNull, mode: ModeDevice | ModeCharDevice | 0666}, nil
 	}
-	full := syscall.FullPath(name)
-	e := new(syscall.Entry)
-	if err := syscall.EntryInfo(full, e); err != nil {
+	full, err := syscall.FullPath(name)
+	if err != nil {
+		return nil, &PathError{Op: "stat", Path: name, Err: err}
+	}
+	e := new(core.Entry)
+	if err := core.EntryInfo(full, e); err != nil {
 		return nil, &PathError{Op: "stat", Path: name, Err: err}
 	}
 	return fileInfoFromEntry(e, filepathlite.Clean(full)), nil

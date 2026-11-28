@@ -10,7 +10,7 @@ import (
 	"syscall"
 )
 
-// Nocturne paths are drive paths on its one drive (syscall.FullPath):
+// Nocturne paths begin with a volume's drive letter (syscall.FullPath completes them):
 // "C:\Users\User\a.txt", with '\' or '/' between names.
 const (
 	Separator     = '\\' // OS-specific path separator

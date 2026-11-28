@@ -7,6 +7,7 @@ package time
 
 import (
 	"errors"
+	"internal/nocturne/core"
 	"sync"
 	"syscall"
 )
@@ -23,7 +24,11 @@ var (
 )
 
 func open(name string) (uintptr, error) {
-	h, err := syscall.DocumentOpen(name, syscall.DOCUMENT_READ)
+	full, err := syscall.FullPath(name)
+	if err != nil {
+		return 0, err
+	}
+	h, err := core.DocumentOpen(full, core.DocumentAccessRead)
 	if err != nil {
 		return 0, err
 	}
@@ -34,7 +39,8 @@ func read(fd uintptr, buf []byte) (int, error) {
 	readPosLock.Lock()
 	off := readPos[fd]
 	readPosLock.Unlock()
-	n, err := syscall.DocumentReadAt(int(fd), buf, off)
+	m, err := core.DocumentReadAt(core.Document(fd), uint64(off), buf)
+	n := int(m)
 	if n > 0 {
 		readPosLock.Lock()
 		if readPos == nil {
@@ -50,21 +56,24 @@ func closefd(fd uintptr) {
 	readPosLock.Lock()
 	delete(readPos, fd)
 	readPosLock.Unlock()
-	syscall.Close(int(fd))
+	core.HandleClose(core.Handle(fd))
 }
 
 func preadn(fd uintptr, buf []byte, off int) error {
 	pos := int64(off)
 	if off < 0 {
-		size, err := syscall.DocumentSize(int(fd))
+		size, err := core.DocumentSize(core.Document(fd))
 		if err != nil {
 			return err
 		}
-		pos = size + int64(off)
+		pos = int64(size) + int64(off)
+		if pos < 0 {
+			return errors.New("short read")
+		}
 	}
 	for len(buf) > 0 {
-		m, err := syscall.DocumentReadAt(int(fd), buf, pos)
-		if m <= 0 {
+		m, err := core.DocumentReadAt(core.Document(fd), uint64(pos), buf)
+		if m == 0 {
 			if err == nil {
 				return errors.New("short read")
 			}

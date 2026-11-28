@@ -32,7 +32,7 @@ func splitList(path string) []string {
 // abs completes path as the system does: in the current folder, with "."
 // and ".." resolved.
 func abs(path string) (string, error) {
-	return syscall.FullPath(path), nil
+	return syscall.FullPath(path)
 }
 
 func join(elem []string) string {

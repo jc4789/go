@@ -7,6 +7,7 @@ package os
 
 import (
 	"internal/filepathlite"
+	"internal/nocturne/core"
 	"internal/poll"
 	"io"
 	"runtime"
@@ -43,7 +44,7 @@ type file struct {
 	sysfd      int    // the handle; -1 for folders, the null device and kindSystemLog
 	name       string // as given to Open
 	path       string // full path, "" for a handle not opened by name
-	kind       int    // syscall.KIND_*, kindNull, kindSystemLog, or 0 when sysfd holds no handle
+	kind       int    // core.Kind*, kindNull, kindSystemLog, or 0 when sysfd holds no handle
 	appendMode bool
 	dirinfo    atomic.Pointer[dirInfo] // nil unless folder being read
 
@@ -87,17 +88,17 @@ func newFileFromNewFile(fd uintptr, name string) *File {
 	if h < 0 {
 		return nil
 	}
-	kind, err := syscall.HandleKind(h)
+	kind, err := core.HandleKind(core.Handle(h))
 	if err != nil {
 		kind = 0
 	}
-	return newFile(h, name, "", kind)
+	return newFile(h, name, "", int(kind))
 }
 
 // Auxiliary information if the File describes a folder.
 type dirInfo struct {
 	mu      sync.Mutex
-	entries [64]syscall.Entry
+	entries [64]core.Entry
 	n       int // entries filled by the last FolderList
 	pos     int // next of them to return
 	next    int // index in the folder of the entry after entries[n-1]
@@ -118,56 +119,59 @@ func syscallMode(i FileMode) uint32 {
 }
 
 // openFileNolog is the Nocturne implementation of OpenFile. Documents are
-// opened for reading (DOCUMENT_READ) or for editing (DOCUMENT_EDIT), or are
-// made (DOCUMENT_CREATE); the permission bits have no meaning on Nocturne.
+// opened for reading (DocumentAccessRead) or for editing (DocumentAccessEdit),
+// or are made (DocumentAccessCreate); the permission bits have no meaning on
+// Nocturne.
 func openFileNolog(name string, flag int, perm FileMode) (*File, error) {
 	if name == DevNull {
 		return newFile(-1, name, "", kindNull), nil
 	}
-	full := syscall.FullPath(name)
+	full, err := syscall.FullPath(name)
+	if err != nil {
+		return nil, &PathError{Op: "open", Path: name, Err: err}
+	}
 	write := flag&(O_WRONLY|O_RDWR) != 0
-	access := syscall.DOCUMENT_READ
+	access := core.DocumentAccessRead
 	if write {
-		access = syscall.DOCUMENT_EDIT
+		access = core.DocumentAccessEdit
 	}
 	var (
-		h       int
-		err     error
+		h       core.Document
 		created bool
 	)
 	switch {
 	case flag&O_CREATE != 0 && flag&O_EXCL != 0:
-		h, err = syscall.DocumentOpen(full, syscall.DOCUMENT_CREATE)
+		h, err = core.DocumentOpen(full, core.DocumentAccessCreate)
 		created = err == nil
 	case flag&O_CREATE != 0:
 		for {
-			h, err = syscall.DocumentOpen(full, access)
-			if err != syscall.ERR_NOT_FOUND {
+			h, err = core.DocumentOpen(full, access)
+			if err != core.ErrNotFound {
 				break
 			}
-			h, err = syscall.DocumentOpen(full, syscall.DOCUMENT_CREATE)
-			if err != syscall.ERR_EXISTS {
+			h, err = core.DocumentOpen(full, core.DocumentAccessCreate)
+			if err != core.ErrExists {
 				created = err == nil
 				break
 			}
 		}
 	default:
-		h, err = syscall.DocumentOpen(full, access)
+		h, err = core.DocumentOpen(full, access)
 	}
-	if err == syscall.ERR_IS_FOLDER && !write {
+	if err == core.ErrIsFolder && !write {
 		// Folders are listed by path; the File holds no handle.
-		return newFile(-1, name, full, syscall.KIND_FOLDER), nil
+		return newFile(-1, name, full, int(core.KindFolder)), nil
 	}
 	if err != nil {
 		return nil, &PathError{Op: "open", Path: name, Err: err}
 	}
 	if flag&O_TRUNC != 0 && write && !created {
-		if err := syscall.DocumentSetSize(h, 0); err != nil {
-			syscall.Close(h)
+		if err := core.DocumentSetSize(h, 0); err != nil {
+			core.HandleClose(core.Handle(h))
 			return nil, &PathError{Op: "truncate", Path: name, Err: err}
 		}
 	}
-	f := newFile(h, name, full, syscall.KIND_DOCUMENT)
+	f := newFile(int(h), name, full, int(core.KindDocument))
 	f.appendMode = flag&O_APPEND != 0
 	return f, nil
 }
@@ -177,7 +181,7 @@ func openDirNolog(name string) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if f.kind != syscall.KIND_FOLDER {
+	if f.kind != int(core.KindFolder) {
 		f.Close()
 		return nil, &PathError{Op: "open", Path: name, Err: syscall.ENOTDIR}
 	}
@@ -211,12 +215,12 @@ func (file *file) close() error {
 // and writeUnlock methods.
 func (file *file) destroy() error {
 	if file.logfd >= 0 {
-		syscall.Close(file.logfd)
+		core.HandleClose(core.Handle(file.logfd))
 	}
 	if file.sysfd < 0 || file.kind <= 0 {
 		return nil
 	}
-	if e := syscall.Close(file.sysfd); e != nil {
+	if e := core.HandleClose(core.Handle(file.sysfd)); e != nil {
 		return &PathError{Op: "close", Path: file.name, Err: e}
 	}
 	return nil
@@ -232,10 +236,10 @@ func (f *File) Stat() (FileInfo, error) {
 		return nil, err
 	}
 	defer f.decref()
-	if f.kind == syscall.KIND_DOCUMENT {
+	if f.kind == int(core.KindDocument) {
 		// The handle names the document itself, wherever it has moved since.
-		e := new(syscall.Entry)
-		if err := syscall.DocumentInfo(f.sysfd, e); err != nil {
+		e := new(core.Entry)
+		if err := core.DocumentInfo(core.Document(f.sysfd), e); err != nil {
 			return nil, &PathError{Op: "stat", Path: f.name, Err: err}
 		}
 		fs := fileInfoFromEntry(e, f.path)
@@ -245,8 +249,8 @@ func (f *File) Stat() (FileInfo, error) {
 		return fs, nil
 	}
 	if f.path != "" {
-		var e syscall.Entry
-		if err := syscall.EntryInfo(f.path, &e); err != nil {
+		var e core.Entry
+		if err := core.EntryInfo(f.path, &e); err != nil {
 			return nil, &PathError{Op: "stat", Path: f.name, Err: err}
 		}
 		return fileInfoFromEntry(&e, f.path), nil
@@ -275,10 +279,13 @@ func (f *File) Truncate(size int64) error {
 		return err
 	}
 	defer f.decref()
-	if f.kind != syscall.KIND_DOCUMENT {
+	if f.kind != int(core.KindDocument) {
 		return &PathError{Op: "truncate", Path: f.name, Err: syscall.EINVAL}
 	}
-	if err := syscall.DocumentSetSize(f.sysfd, size); err != nil {
+	if size < 0 {
+		return &PathError{Op: "truncate", Path: f.name, Err: syscall.EINVAL}
+	}
+	if err := core.DocumentSetSize(core.Document(f.sysfd), uint64(size)); err != nil {
 		return &PathError{Op: "truncate", Path: f.name, Err: err}
 	}
 	return nil
@@ -296,10 +303,10 @@ func (f *File) Sync() error {
 		return err
 	}
 	defer f.decref()
-	if f.kind != syscall.KIND_DOCUMENT {
+	if f.kind != int(core.KindDocument) {
 		return nil
 	}
-	if e := syscall.DocumentCommit(f.sysfd, syscall.COMMIT_WAIT); e != nil {
+	if e := core.DocumentCommit(core.Document(f.sysfd), core.DocumentCommitKindWait); e != nil {
 		return f.wrapErr("sync", e)
 	}
 	return nil
@@ -316,9 +323,9 @@ func (f *File) read(b []byte) (n int, err error) {
 		return 0, nil
 	}
 	switch f.kind {
-	case syscall.KIND_DOCUMENT:
+	case int(core.KindDocument):
 		f.mu.Lock()
-		n, err = syscall.DocumentReadAt(f.sysfd, b, f.off)
+		n, err = readAt(f.sysfd, b, f.off)
 		f.off += int64(n)
 		f.mu.Unlock()
 		if n == 0 && err == nil {
@@ -327,7 +334,7 @@ func (f *File) read(b []byte) (n int, err error) {
 		return n, err
 	case kindNull:
 		return 0, io.EOF
-	case syscall.KIND_FOLDER:
+	case int(core.KindFolder):
 		return 0, syscall.EISDIR
 	case 0:
 		return 0, syscall.EBADF
@@ -343,39 +350,42 @@ func (file *file) receive(b []byte) (int, error) {
 		file.pending = file.pending[n:]
 		return n, nil
 	}
+	ch := core.Channel(file.sysfd)
 	for {
-		n, attached, err := syscall.ChannelReceive(file.sysfd, b, syscall.CHANNEL_WAIT)
-		if attached >= 0 {
+		n, attached, err := core.ChannelReceive(ch, b, 0)
+		if err == nil && attached >= 0 {
 			// a handle sent along has no place in a byte stream
-			syscall.Close(attached)
+			core.HandleClose(attached)
 		}
-		switch err {
-		case nil:
-			if n == 0 {
-				continue // an empty message carries no bytes
+		switch {
+		case err == nil && n == 0:
+			continue // an empty message carries no bytes
+		case err == nil && n <= uint64(len(b)):
+			return int(n), nil
+		case err == nil:
+			// The message is larger than b and stays queued: take it whole and keep the rest.
+			msg := make([]byte, n)
+			m, attached, err := core.ChannelReceive(ch, msg, 0)
+			if err == nil && attached >= 0 {
+				core.HandleClose(attached)
 			}
-			return n, nil
-		case syscall.ERR_TOO_LARGE:
-			// The message stays queued: take it whole and keep the rest.
-			size, _, err := syscall.ChannelReceive(file.sysfd, nil, syscall.CHANNEL_PEEK|syscall.CHANNEL_WAIT)
-			if err != nil && err != syscall.ERR_TOO_LARGE {
+			if err != nil && err != core.ErrNotReady {
 				return 0, err
 			}
-			msg := make([]byte, size)
-			m, attached, err := syscall.ChannelReceive(file.sysfd, msg, syscall.CHANNEL_WAIT)
-			if attached >= 0 {
-				syscall.Close(attached)
+			if err != nil || m > n {
+				continue // another reader took it, or the next one is larger
 			}
-			if err == syscall.ERR_TOO_LARGE {
-				continue // another reader took it; the next one is larger
-			}
-			if err != nil {
+			k := copy(b, msg[:m])
+			file.pending = msg[k:m]
+			return k, nil
+		case err == core.ErrNotReady:
+			if err := core.ChannelWait(ch, core.ClockNever); err != nil {
+				if err == core.ErrClosed {
+					return 0, io.EOF
+				}
 				return 0, err
 			}
-			n := copy(b, msg[:m])
-			file.pending = msg[n:m]
-			return n, nil
-		case syscall.ERR_CLOSED:
+		case err == core.ErrClosed:
 			return 0, io.EOF
 		default:
 			return 0, err
@@ -391,10 +401,10 @@ func (f *File) pread(b []byte, off int64) (n int, err error) {
 		return 0, err
 	}
 	defer f.readUnlock()
-	if f.kind != syscall.KIND_DOCUMENT {
+	if f.kind != int(core.KindDocument) {
 		return 0, syscall.ESPIPE
 	}
-	n, err = syscall.DocumentReadAt(f.sysfd, b, off)
+	n, err = readAt(f.sysfd, b, off)
 	if n == 0 && len(b) > 0 && err == nil {
 		return 0, io.EOF
 	}
@@ -413,26 +423,28 @@ func (f *File) write(b []byte) (n int, err error) {
 		return 0, nil
 	}
 	switch f.kind {
-	case syscall.KIND_DOCUMENT:
+	case int(core.KindDocument):
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if f.appendMode {
-			size, err := syscall.DocumentSize(f.sysfd)
+			size, err := core.DocumentSize(core.Document(f.sysfd))
 			if err != nil {
 				return 0, err
 			}
-			f.off = size
+			f.off = int64(size)
 		}
 		n, err = writeAt(f.sysfd, b, f.off)
 		f.off += int64(n)
 		return n, err
 	case kindNull:
 		return len(b), nil
-	case syscall.KIND_FOLDER:
+	case int(core.KindFolder):
 		return 0, syscall.EISDIR
 	case kindSystemLog:
 		f.logOnce.Do(func() {
-			f.logfd, _ = syscall.SystemLogOpen()
+			if ch, err := core.SystemLogOpen(); err == nil {
+				f.logfd = int(ch)
+			}
 		})
 		if f.logfd < 0 {
 			return 0, syscall.EBADF
@@ -444,10 +456,22 @@ func (f *File) write(b []byte) (n int, err error) {
 	return send(f.sysfd, b)
 }
 
+// readAt reads from the document h at off; a negative off is invalid.
+func readAt(h int, b []byte, off int64) (int, error) {
+	if off < 0 {
+		return 0, syscall.EINVAL
+	}
+	n, err := core.DocumentReadAt(core.Document(h), uint64(off), b)
+	return int(n), err
+}
+
 func writeAt(h int, b []byte, off int64) (n int, err error) {
+	if off < 0 {
+		return 0, syscall.EINVAL
+	}
 	for n < len(b) {
-		m, err := syscall.DocumentWriteAt(h, b[n:], off+int64(n))
-		n += m
+		m, err := core.DocumentWriteAt(core.Document(h), uint64(off)+uint64(n), b[n:])
+		n += int(m)
 		if err != nil {
 			return n, err
 		}
@@ -464,7 +488,7 @@ func send(h int, b []byte) (n int, err error) {
 		if len(chunk) > maxMessage {
 			chunk = chunk[:maxMessage]
 		}
-		if _, err := syscall.ChannelSend(h, chunk, -1); err != nil {
+		if err := core.ChannelSend(core.Channel(h), chunk, -1); err != nil {
 			return n, err
 		}
 		n += len(chunk)
@@ -479,7 +503,7 @@ func (f *File) pwrite(b []byte, off int64) (n int, err error) {
 		return 0, err
 	}
 	defer f.writeUnlock()
-	if f.kind != syscall.KIND_DOCUMENT {
+	if f.kind != int(core.KindDocument) {
 		return 0, syscall.ESPIPE
 	}
 	return writeAt(f.sysfd, b, off)
@@ -497,10 +521,10 @@ func (f *File) seek(offset int64, whence int) (ret int64, err error) {
 	// Free cached dirinfo, so we allocate a new one if we
 	// access this file as a directory again. See #35767 and #37161.
 	f.dirinfo.Store(nil)
-	if f.kind == syscall.KIND_FOLDER && offset == 0 && whence == io.SeekStart {
+	if f.kind == int(core.KindFolder) && offset == 0 && whence == io.SeekStart {
 		return 0, nil
 	}
-	if f.kind != syscall.KIND_DOCUMENT {
+	if f.kind != int(core.KindDocument) {
 		return 0, syscall.ESPIPE
 	}
 	f.mu.Lock()
@@ -510,11 +534,11 @@ func (f *File) seek(offset int64, whence int) (ret int64, err error) {
 	case io.SeekCurrent:
 		offset += f.off
 	case io.SeekEnd:
-		size, err := syscall.DocumentSize(f.sysfd)
+		size, err := core.DocumentSize(core.Document(f.sysfd))
 		if err != nil {
 			return 0, err
 		}
-		offset += size
+		offset += int64(size)
 	default:
 		return 0, syscall.EINVAL
 	}
@@ -528,10 +552,16 @@ func (f *File) seek(offset int64, whence int) (ret int64, err error) {
 // Truncate changes the size of the named file.
 // If there is an error, it will be of type [*PathError].
 func Truncate(name string, size int64) error {
-	h, err := syscall.DocumentOpen(name, syscall.DOCUMENT_EDIT)
+	if size < 0 {
+		return &PathError{Op: "truncate", Path: name, Err: syscall.EINVAL}
+	}
+	full, err := syscall.FullPath(name)
 	if err == nil {
-		err = syscall.DocumentSetSize(h, size)
-		syscall.Close(h)
+		var h core.Document
+		if h, err = core.DocumentOpen(full, core.DocumentAccessEdit); err == nil {
+			err = core.DocumentSetSize(h, uint64(size))
+			core.HandleClose(core.Handle(h))
+		}
 	}
 	if err != nil {
 		return &PathError{Op: "truncate", Path: name, Err: err}
@@ -542,7 +572,11 @@ func Truncate(name string, size int64) error {
 // Remove removes the named file or directory.
 // If there is an error, it will be of type [*PathError].
 func Remove(name string) error {
-	if e := syscall.EntryRemove(name); e != nil {
+	full, e := syscall.FullPath(name)
+	if e == nil {
+		e = core.EntryRemove(full)
+	}
+	if e != nil {
 		return &PathError{Op: "remove", Path: name, Err: e}
 	}
 	return nil
@@ -551,7 +585,14 @@ func Remove(name string) error {
 // rename moves an entry. As Rename replaces an existing document, a
 // document in the way is replaced in the same commit.
 func rename(oldname, newname string) error {
-	if err := syscall.EntryReplace(oldname, newname); err != nil {
+	from, err := syscall.FullPath(oldname)
+	if err == nil {
+		var to string
+		if to, err = syscall.FullPath(newname); err == nil {
+			err = core.EntryReplace(from, to)
+		}
+	}
+	if err != nil {
 		return &LinkError{"rename", oldname, newname, err}
 	}
 	return nil
@@ -559,8 +600,12 @@ func rename(oldname, newname string) error {
 
 // See docs in file.go:Chmod. Nocturne entries have no permission bits.
 func chmod(name string, mode FileMode) error {
-	var e syscall.Entry
-	if err := syscall.EntryInfo(name, &e); err != nil {
+	full, err := syscall.FullPath(name)
+	if err == nil {
+		var e core.Entry
+		err = core.EntryInfo(full, &e)
+	}
+	if err != nil {
 		return &PathError{Op: "chmod", Path: name, Err: err}
 	}
 	return nil
@@ -580,7 +625,11 @@ func Chtimes(name string, atime time.Time, mtime time.Time) error {
 	if s := mtime.Unix(); s < 0 || s >= maxSeconds {
 		return &PathError{Op: "chtimes", Path: name, Err: syscall.EINVAL}
 	}
-	if e := syscall.EntrySetModified(name, mtime.UnixNano()); e != nil {
+	full, e := syscall.FullPath(name)
+	if e == nil {
+		e = core.EntrySetModified(full, mtime.UnixNano())
+	}
+	if e != nil {
 		return &PathError{Op: "chtimes", Path: name, Err: e}
 	}
 	return nil
@@ -590,11 +639,11 @@ func Chtimes(name string, atime time.Time, mtime time.Time) error {
 // written to w. It returns the files and an error, if any.
 // The pair is a Nocturne channel.
 func Pipe() (r *File, w *File, err error) {
-	a, b, e := syscall.ChannelPair()
+	a, b, e := core.ChannelPair()
 	if e != nil {
 		return nil, nil, NewSyscallError("pipe", e)
 	}
-	return newFile(a, "|0", "", syscall.KIND_CHANNEL), newFile(b, "|1", "", syscall.KIND_CHANNEL), nil
+	return newFile(int(a), "|0", "", int(core.KindChannel)), newFile(int(b), "|1", "", int(core.KindChannel)), nil
 }
 
 // not supported on Nocturne
@@ -636,13 +685,14 @@ func (f *File) Chown(uid, gid int) error {
 	return &PathError{Op: "chown", Path: f.name, Err: syscall.ENOTSUP}
 }
 
-// tempDir is the user's temporary folder, emptied at every login.
+// tempDir is the process's temporary folder (core.TempFolder: the user's, emptied at every login; "C:\" for the
+// system's identity).
 func tempDir() string {
-	dir := syscall.UserFolder()
-	if dir == "" {
+	dir, err := core.Text(core.TempFolder)
+	if err != nil || dir == "" {
 		return `C:\`
 	}
-	return dir + `\AppData\Temp`
+	return dir
 }
 
 // Chdir changes the current folder to the file,
@@ -654,7 +704,7 @@ func (f *File) Chdir() error {
 	}
 	defer f.decref()
 	err := error(syscall.ENOTDIR)
-	if f.kind == syscall.KIND_FOLDER {
+	if f.kind == int(core.KindFolder) {
 		err = syscall.Chdir(f.path)
 	}
 	if err != nil {

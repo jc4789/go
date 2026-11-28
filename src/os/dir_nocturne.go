@@ -7,13 +7,14 @@ package os
 
 import (
 	"io"
+	"internal/nocturne/core"
 	"io/fs"
 	"syscall"
 )
 
 // readdir lists the folder by path (FolderList), a batch of entries at a time.
 func (file *File) readdir(n int, mode readdirMode) (names []string, dirents []DirEntry, infos []FileInfo, err error) {
-	if file.kind != syscall.KIND_FOLDER {
+	if file.kind != int(core.KindFolder) {
 		return nil, nil, nil, &PathError{Op: "readdir", Path: file.name, Err: syscall.ENOTDIR}
 	}
 	var d *dirInfo
@@ -37,10 +38,11 @@ func (file *File) readdir(n int, mode readdirMode) (names []string, dirents []Di
 	}
 	for n != 0 {
 		if d.pos >= d.n {
-			count, err := syscall.FolderList(file.path, d.entries[:], d.next)
+			listed, err := core.FolderList(file.path, d.entries[:], uint64(d.next))
 			if err != nil {
 				return names, dirents, infos, &PathError{Op: "readdir", Path: file.name, Err: err}
 			}
+			count := int(min(listed, uint64(len(d.entries))))
 			d.pos, d.n = 0, count
 			d.next += count
 			if count == 0 {
@@ -50,11 +52,11 @@ func (file *File) readdir(n int, mode readdirMode) (names []string, dirents []Di
 		e := &d.entries[d.pos]
 		d.pos++
 		if mode == readdirName {
-			names = append(names, e.EntryName())
+			names = append(names, entryName(e))
 		} else {
 			// The info keeps its entry; the page is read over by the next listing.
 			own := *e
-			f := fileInfoFromEntry(&own, joinFolder(file.path, own.EntryName()))
+			f := fileInfoFromEntry(&own, joinFolder(file.path, entryName(&own)))
 			if mode == readdirDirEntry {
 				dirents = append(dirents, dirEntry{f})
 			} else {

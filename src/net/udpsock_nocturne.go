@@ -8,6 +8,7 @@ package net
 import (
 	"context"
 	"net/netip"
+	"internal/nocturne/core"
 	"syscall"
 )
 
@@ -16,7 +17,7 @@ func (c *UDPConn) readFrom(b []byte, addr *UDPAddr) (int, *UDPAddr, error) {
 	if err != nil {
 		return n, nil, err
 	}
-	ip, zone := ipOf(from.IP)
+	ip, zone := ipOf(from.Ip)
 	*addr = UDPAddr{IP: ip, Port: int(from.Port), Zone: zone}
 	return n, addr, nil
 }
@@ -26,7 +27,7 @@ func (c *UDPConn) readFromAddrPort(b []byte) (int, netip.AddrPort, error) {
 	if err != nil {
 		return n, netip.AddrPort{}, err
 	}
-	return n, netip.AddrPortFrom(addrOf(from.IP), from.Port), nil
+	return n, netip.AddrPortFrom(addrOf(from.Ip), from.Port), nil
 }
 
 // readMsg は datagram を受ける。Nocturne は付きのデータを渡さない。
@@ -73,7 +74,7 @@ func (c *UDPConn) writeMsgAddrPort(b, oob []byte, addr netip.AddrPort) (n, oobn 
 }
 
 // dialUDP は宛先を Go が持つ socket を立てる（システムの UDP の socket は宛先を持たない）。手元の住所は、どの住所でも
-// ない socket ならシステムが宛先へ送る元の住所（NetSource）。
+// ない socket ならシステムが宛先へ送る元の住所（core.NetSource）。
 func (sd *sysDialer) dialUDP(ctx context.Context, laddr, raddr *UDPAddr) (*UDPConn, error) {
 	if raddr == nil {
 		return nil, errMissingAddress
@@ -82,13 +83,13 @@ func (sd *sysDialer) dialUDP(ctx context.Context, laddr, raddr *UDPAddr) (*UDPCo
 	if err != nil {
 		return nil, err
 	}
-	at := syscall.NetEndpoint{IP: syscall.NetIP{Family: to.IP.Family}}
+	at := core.NetEndpoint{Ip: core.NetIp{Family: to.Ip.Family}}
 	if laddr != nil {
 		if at, err = bindEndpoint(sd.network, laddr.IP, laddr.Zone, laddr.Port); err != nil {
 			return nil, err
 		}
-		if at.IP.Family == syscall.NET_ANY {
-			at.IP.Family = to.IP.Family
+		if at.Ip.Family == core.NetFamilyAny {
+			at.Ip.Family = to.Ip.Family
 		}
 	}
 	fd, err := openUDP(sd.network, at)
@@ -96,7 +97,8 @@ func (sd *sysDialer) dialUDP(ctx context.Context, laddr, raddr *UDPAddr) (*UDPCo
 		return nil, err
 	}
 	if local := fd.laddr.(*UDPAddr); local.IP.IsUnspecified() {
-		if source, _, err := syscall.NetSource(&to.IP); err == nil {
+		var source core.NetIp
+		if _, err := core.NetSource(&to.Ip, 0, &source); err == nil {
 			local.IP, local.Zone = ipOf(source)
 		}
 	}
@@ -107,14 +109,15 @@ func (sd *sysDialer) dialUDP(ctx context.Context, laddr, raddr *UDPAddr) (*UDPCo
 
 // openUDP は at（族が NET_ANY なら両方の族の全部の住所、住所の bytes が 0 ならその族の全部の住所）に socket を
 // 立てる。port 0 は空いた port。
-func openUDP(network string, at syscall.NetEndpoint) (*netFD, error) {
-	id, err := syscall.UDPOpen(&at)
+func openUDP(network string, at core.NetEndpoint) (*netFD, error) {
+	udp, err := core.UdpOpen(&at)
 	if err != nil {
 		return nil, wrapSyscallError("socket", err)
 	}
+	id := int(udp)
 	local, err := localEndpoint(id)
 	if err != nil {
-		syscall.Close(id)
+		core.HandleClose(core.Handle(udp))
 		return nil, err
 	}
 	return newFD(network, id, true, udpAddrOf(local), nil), nil
@@ -132,12 +135,13 @@ func (sl *sysListener) listenUDP(ctx context.Context, laddr *UDPAddr) (*UDPConn,
 	return newUDPConn(fd), nil
 }
 
-// listenMulticastUDP は IPv6 の群の port に立ち、ifi の adapter で群に入る（MLDv2）。IPv4 の群（IGMP）は系に無い。
+// listenMulticastUDP は群の族の port に立ち、ifi の adapter で群に入る（IPv4 は IGMPv3、IPv6 は MLDv2）。
 func (sl *sysListener) listenMulticastUDP(ctx context.Context, ifi *Interface, gaddr *UDPAddr) (*UDPConn, error) {
+	family := core.NetFamilyIpv6
 	if gaddr.IP.To4() != nil {
-		return nil, syscall.ENOTSUP
+		family = core.NetFamilyIpv4
 	}
-	at := syscall.NetEndpoint{IP: syscall.NetIP{Family: syscall.NET_IPV6}, Port: uint16(gaddr.Port)}
+	at := core.NetEndpoint{Ip: core.NetIp{Family: family}, Port: uint16(gaddr.Port)}
 	fd, err := openUDP(sl.network, at)
 	if err != nil {
 		return nil, err
