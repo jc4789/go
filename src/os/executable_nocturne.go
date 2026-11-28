@@ -7,7 +7,7 @@ package os
 
 import "syscall"
 
-// executable は、カーネルが起動の時に渡す、走っているプログラムの文書の完全なパス（syscall.Program）。
+// executable は、走っているプログラムの文書の完全なパス（syscall.Program、中核のライブラリーの n_program_path）。
 func executable() (string, error) {
 	if program := syscall.Program(); program != "" {
 		return program, nil

@@ -438,11 +438,13 @@ func errnoErr(e Errno) error {
 	return e
 }
 
-func bytePtr(p []byte) uintptr {
+// bufPtr は p の先頭の番地（空なら _zero）。呼ぶ側は uintptr への変換を call と rawCall の引数の中に書く：そうすれば
+// コンパイラーが、呼び出しの間 p の記憶を生かしておく（unsafe.Pointer の規則の 4）。
+func bufPtr(p []byte) unsafe.Pointer {
 	if len(p) == 0 {
-		return uintptr(unsafe.Pointer(&_zero))
+		return unsafe.Pointer(&_zero)
 	}
-	return uintptr(unsafe.Pointer(&p[0]))
+	return unsafe.Pointer(&p[0])
 }
 
 // ---- handles ----
@@ -632,12 +634,12 @@ func DocumentOpen(path string, access int) (h int, err error) {
 }
 
 func DocumentReadAt(h int, b []byte, off int64) (n int, err error) {
-	r, e := result(call(_n_document_read_at, uintptr(h), uintptr(off), bytePtr(b), uintptr(len(b)), 0, 0))
+	r, e := result(call(_n_document_read_at, uintptr(h), uintptr(off), uintptr(bufPtr(b)), uintptr(len(b)), 0, 0))
 	return int(r), errnoErr(e)
 }
 
 func DocumentWriteAt(h int, b []byte, off int64) (n int, err error) {
-	r, e := result(call(_n_document_write_at, uintptr(h), uintptr(off), bytePtr(b), uintptr(len(b)), 0, 0))
+	r, e := result(call(_n_document_write_at, uintptr(h), uintptr(off), uintptr(bufPtr(b)), uintptr(len(b)), 0, 0))
 	return int(r), errnoErr(e)
 }
 
@@ -693,7 +695,7 @@ func DocumentSave(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	_, e := result(call(_n_document_save, uintptr(unsafe.Pointer(p)), bytePtr(data), uintptr(len(data)), 0, 0, 0))
+	_, e := result(call(_n_document_save, uintptr(unsafe.Pointer(p)), uintptr(bufPtr(data)), uintptr(len(data)), 0, 0, 0))
 	return errnoErr(e)
 }
 
@@ -703,7 +705,7 @@ func DocumentAppend(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	_, e := result(call(_n_document_append, uintptr(unsafe.Pointer(p)), bytePtr(data), uintptr(len(data)), 0, 0, 0))
+	_, e := result(call(_n_document_append, uintptr(unsafe.Pointer(p)), uintptr(bufPtr(data)), uintptr(len(data)), 0, 0, 0))
 	return errnoErr(e)
 }
 
@@ -809,11 +811,12 @@ func FolderList(path string, out []Entry, start int) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	var first uintptr
+	var first *Entry
 	if len(out) > 0 {
-		first = uintptr(unsafe.Pointer(&out[0]))
+		first = &out[0]
 	}
-	r, e := result(call(_n_folder_list, uintptr(unsafe.Pointer(p)), first, uintptr(len(out)), uintptr(start), 0, 0))
+	r, e := result(call(_n_folder_list, uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(first)), uintptr(len(out)),
+		uintptr(start), 0, 0))
 	return int(r), errnoErr(e)
 }
 
@@ -832,7 +835,7 @@ func ChannelPair() (a, b int, err error) {
 // ChannelSend sends b as one message, with an attached document or shared
 // handle (or -1).
 func ChannelSend(h int, b []byte, attach int) (int, error) {
-	_, e := result(call(_n_channel_send, uintptr(h), bytePtr(b), uintptr(len(b)), uintptr(attach), 0, 0))
+	_, e := result(call(_n_channel_send, uintptr(h), uintptr(bufPtr(b)), uintptr(len(b)), uintptr(attach), 0, 0))
 	if e != 0 {
 		return 0, e
 	}
@@ -843,7 +846,7 @@ func ChannelSend(h int, b []byte, attach int) (int, error) {
 // size and the handle attached to it (-1 if none).
 func ChannelReceive(h int, b []byte, flags int) (n int, attached int, err error) {
 	var a int32 = -1
-	r, e := result(call(_n_channel_receive, uintptr(h), bytePtr(b), uintptr(len(b)), uintptr(flags),
+	r, e := result(call(_n_channel_receive, uintptr(h), uintptr(bufPtr(b)), uintptr(len(b)), uintptr(flags),
 		uintptr(unsafe.Pointer(&a)), 0))
 	return int(r), int(a), errnoErr(e)
 }
@@ -1219,7 +1222,7 @@ func NsecToTimeval(nsec int64) (tv Timeval) {
 
 // Random fills b from the system's entropy.
 func Random(b []byte) error {
-	_, e := result(rawCall(_n_random, bytePtr(b), uintptr(len(b)), 0, 0, 0, 0))
+	_, e := result(rawCall(_n_random, uintptr(bufPtr(b)), uintptr(len(b)), 0, 0, 0, 0))
 	return errnoErr(e)
 }
 
@@ -1480,7 +1483,7 @@ func UDPOpen(local *NetEndpoint) (int, error) {
 
 // UDPSend は b を一つの datagram で to へ送る。送りの輪に入らなければ ERR_NOT_READY。
 func UDPSend(id int, to *NetEndpoint, b []byte) (int, error) {
-	r, e := result(rawCall(_udp_send_to, uintptr(id), uintptr(unsafe.Pointer(to)), bytePtr(b), uintptr(len(b)), 0, 0))
+	r, e := result(rawCall(_udp_send_to, uintptr(id), uintptr(unsafe.Pointer(to)), uintptr(bufPtr(b)), uintptr(len(b)), 0, 0))
 	if e != 0 {
 		return 0, e
 	}
@@ -1505,7 +1508,7 @@ type netReceived struct {
 // 送った宛先を返す（socket はそのまま使える）。
 func UDPReceive(id int, b []byte) (int, NetEndpoint, error) {
 	var received netReceived
-	r, e := result(rawCall(_udp_receive_from, uintptr(id), bytePtr(b), uintptr(len(b)),
+	r, e := result(rawCall(_udp_receive_from, uintptr(id), uintptr(bufPtr(b)), uintptr(len(b)),
 		uintptr(unsafe.Pointer(&received)), 0, 0))
 	if e != 0 {
 		return 0, received.From, e
@@ -1588,7 +1591,7 @@ func TCPAccept(id int, remote *NetEndpoint) (int, error) {
 
 // TCPSend は b の先頭を送りの輪に入れ、入れた長さを返す（相手が受けた印ではない）。空きが無ければ ERR_NOT_READY。
 func TCPSend(id int, b []byte) (int, error) {
-	r, e := result(rawCall(_tcp_send_some, uintptr(id), bytePtr(b), uintptr(len(b)), 0, 0, 0))
+	r, e := result(rawCall(_tcp_send_some, uintptr(id), uintptr(bufPtr(b)), uintptr(len(b)), 0, 0, 0))
 	if e != 0 {
 		return 0, e
 	}
@@ -1598,7 +1601,7 @@ func TCPSend(id int, b []byte) (int, error) {
 // TCPReceive は b に受ける。0 は相手が送り終えた。まだ何も無ければ ERR_NOT_READY。
 func TCPReceive(id int, b []byte) (int, error) {
 	// 期限 0 は待たない（tcp_recv は ERR_NOT_READY を返す）
-	r, e := result(rawCall(_tcp_recv, uintptr(id), bytePtr(b), uintptr(len(b)), 0, 0, 0))
+	r, e := result(rawCall(_tcp_recv, uintptr(id), uintptr(bufPtr(b)), uintptr(len(b)), 0, 0, 0))
 	if e != 0 {
 		return 0, e
 	}
