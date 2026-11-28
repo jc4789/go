@@ -546,11 +546,12 @@ func cstring(strs []byte, offset uint32) (string, error) {
 }
 
 // DefaultLibraries は、リンクの入力のライブラリー（cmd/link の -nlib）を渡さない時に使うもの：Nocturne の上で
-// 組む時の、SDK の中核のライブラリー。ほかの OS の上では無い（-nlib で渡す）。cmd/link と cmd/go（リンクの結果の
-// cache の鍵にライブラリーの中身を含める）が同じものを使う。
+// 組む時の、SDK の中核のライブラリーと UI のライブラリー（Nocturne の ports/go/ui が直に呼ぶ）。リンカーは使った
+// プロバイダーだけを要求するので、UI を使わないプログラムは ui.NLIB を要求しない。ほかの OS の上では無い（-nlib で
+// 渡す）。cmd/link と cmd/go（リンクの結果の cache の鍵にライブラリーの中身を含める）が同じものを使う。
 func DefaultLibraries() []string {
 	if runtime.GOOS == "nocturne" {
-		return []string{`C:\Nocturne\SDK\Lib\core.NLIB`}
+		return []string{`C:\Nocturne\SDK\Lib\core.NLIB`, `C:\Nocturne\SDK\Lib\ui.NLIB`}
 	}
 	return nil
 }
