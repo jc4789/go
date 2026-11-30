@@ -187,6 +187,8 @@ notintel:
 	MOVL	AX, runtime·processorVersionInfo(SB)
 
 nocpuinfo:
+	// Nocturne は cgo を持たない（cmd/dist の cgoEnabled）ので、_cgo_init を呼ばずに needtls へ進む。
+#ifndef GOOS_nocturne
 	// if there is an _cgo_init, call it.
 	MOVQ	_cgo_init(SB), AX
 	TESTQ	AX, AX
@@ -220,6 +222,7 @@ nocpuinfo:
 
 #ifndef GOOS_windows
 	JMP ok
+#endif
 #endif
 needtls:
 #ifdef GOOS_plan9
@@ -880,6 +883,16 @@ TEXT gosave_systemstack_switch<>(SB),NOSPLIT|NOFRAME,$0
 // Call fn(arg) aligned appropriately for the gcc ABI.
 // Called on a system stack, and there may be no g yet (during needm).
 TEXT ·asmcgocall_no_g(SB),NOSPLIT,$32-16
+#ifdef GOOS_nocturne
+	// Nocturne の関数の呼び方（docs/nocturne-native-abi.md の §0）：最初の引数は AX。関数の番地は、引数にも結果にも
+	// 使わない R11 に置く。
+	MOVQ	fn+0(FP), R11
+	MOVQ	arg+8(FP), AX
+	MOVQ	SP, DX
+	ANDQ	$~15, SP	// alignment
+	MOVQ	DX, 8(SP)
+	CALL	R11
+#else
 	MOVQ	fn+0(FP), AX
 	MOVQ	arg+8(FP), BX
 	MOVQ	SP, DX
@@ -888,6 +901,7 @@ TEXT ·asmcgocall_no_g(SB),NOSPLIT,$32-16
 	MOVQ	BX, DI		// DI = first argument in AMD64 ABI
 	MOVQ	BX, CX		// CX = first argument in Win64
 	CALL	AX
+#endif
 	MOVQ	8(SP), DX
 	MOVQ	DX, SP
 	RET
@@ -915,9 +929,17 @@ TEXT ·asmcgocall_landingpad(SB),NOSPLIT,$0-0
 	ADJSP	$-32
 	RET
 #endif
+#ifdef GOOS_nocturne
+	// Nocturne の関数の呼び方（docs/nocturne-native-abi.md の §0）：最初の引数は AX なので、関数の番地を、引数にも結果
+	// にも使わない R11 に移してから跳ぶ。
+	MOVQ	AX, R11
+	MOVQ	BX, AX
+	JMP	R11
+#else
 	// Tail call AX on non-Windows, as the extra stack frame is not needed.
 	MOVQ	BX, DI		// DI = first argument in AMD64 ABI
 	JMP	AX
+#endif
 
 // func asmcgocall(fn, arg unsafe.Pointer) int32
 // Call fn(arg) on the scheduler stack,

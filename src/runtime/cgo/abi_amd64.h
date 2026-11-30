@@ -69,6 +69,35 @@
 	POPFQ
 
 #else
+#ifdef GOOS_nocturne
+// Nocturne の関数の呼び方（Nocturne の docs/nocturne-native-abi.md の §0「関数の呼び方」）。
+
+#define REGS_HOST_TO_ABI0_STACK (6*8)
+
+// 呼び出しをまたいで保たれるのは BX、BP、R12〜R15 の 6 個だけで、ベクターとマスクのレジスターは一つも保たれないので、
+// 保存するのはこの 6 個。Go ABI0 はこの 6 個も壊すので、Go に入る前に保存し、C へ戻る前に戻す。入口と出口で DF は 0、
+// MXCSR の制御の bit は呼ばれた側が保つ：どちらも Go の決まりと同じで、Go は MXCSR を変えないので、保存しない。BP は
+// フレームポインターの鎖につなぐ。
+#define PUSH_REGS_HOST_TO_ABI0()	\
+	ADJSP	$(REGS_HOST_TO_ABI0_STACK)	\
+	MOVQ	BP, (5*8)(SP)	\
+	LEAQ	(5*8)(SP), BP	\
+	MOVQ	BX, (0*8)(SP)	\
+	MOVQ	R12, (1*8)(SP)	\
+	MOVQ	R13, (2*8)(SP)	\
+	MOVQ	R14, (3*8)(SP)	\
+	MOVQ	R15, (4*8)(SP)
+
+#define POP_REGS_HOST_TO_ABI0()	\
+	MOVQ	(0*8)(SP), BX	\
+	MOVQ	(1*8)(SP), R12	\
+	MOVQ	(2*8)(SP), R13	\
+	MOVQ	(3*8)(SP), R14	\
+	MOVQ	(4*8)(SP), R15	\
+	MOVQ	(5*8)(SP), BP	\
+	ADJSP	$-(REGS_HOST_TO_ABI0_STACK)
+
+#else
 // SysV ABI
 
 #define REGS_HOST_TO_ABI0_STACK (6*8)
@@ -96,4 +125,5 @@
 	MOVQ	(5*8)(SP), BP	\
 	ADJSP	$-(REGS_HOST_TO_ABI0_STACK)
 
+#endif
 #endif

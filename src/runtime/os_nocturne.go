@@ -84,8 +84,8 @@ func getCPUCount() int32 {
 	return int32(info.Scheduler)
 }
 
-// 新しいスレッドの最初の関数（sys_nocturne_amd64.s）：中核のライブラリーが作ったスレッドで、C の関数 void (void *m)
-// として呼ばれる。
+// 新しいスレッドの最初の関数（sys_nocturne_amd64.s）：中核のライブラリーが作ったスレッドで、Nocturne の関数の呼び方
+// （Nocturne の docs/nocturne-native-abi.md の §0）の関数 void (void *m) として、m を AX に受けて呼ばれる。
 func tstart_nocturne()
 
 // newosproc は、中核のライブラリーにスレッドを作らせる（n_thread_create。stack は既定の大きさ）。スレッドの区画と TLS
