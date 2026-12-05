@@ -11,7 +11,7 @@ import (
 	"syscall"
 )
 
-// Nocturne has no Unix domain sockets; apps talk over channels.
+// Nocturne has no Unix domain sockets; processes talk over channels.
 
 func (c *UnixConn) readFrom(b []byte) (int, *UnixAddr, error) {
 	return 0, nil, syscall.ENOTSUP

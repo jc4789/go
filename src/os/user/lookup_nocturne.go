@@ -1,18 +1,12 @@
-// Copyright 2013 The Go Authors. All rights reserved.
-// Copyright 2026 Nocturne contributors.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
+// SPDX-FileCopyrightText: Nocturne contributors
+// SPDX-License-Identifier: BSD-3-Clause
 
 package user
 
-import (
-	"os"
-	"path/filepath"
-	"syscall"
-)
+import "syscall"
 
-// The accounts service owns the users. Current describes this app's user by
-// their folder (C:\Users\<name>); Lookup and the group calls are not supported.
+// Nocturne のプロセスは利用者の身元を持たない：どの利用者が起動したかで、プログラムに渡すハンドルは変わらず、権利は
+// ハンドルだけで決まる（Nocturne の docs/userland.md の 3）。利用者と群を引く口は無い。
 
 func init() {
 	userImplemented = false
@@ -28,12 +22,7 @@ var (
 )
 
 func current() (*User, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, err
-	}
-	name := filepath.Base(home)
-	return &User{Uid: "0", Gid: "0", Username: name, Name: name, HomeDir: home}, nil
+	return nil, syscall.ENOTSUP
 }
 
 func lookupUser(username string) (*User, error) {

@@ -1,4 +1,5 @@
 // Copyright 2025 The Go Authors. All rights reserved.
+// Copyright 2026 Nocturne contributors.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
@@ -13,18 +14,19 @@ package cpu
 // to reference early in runtime initialization because it allocates.
 // It's intended for testing only.
 func DataCacheSizes() []uintptr {
-	maxFunctionInformation, ebx0, ecx0, edx0 := cpuid(0, 0)
+	maxFunctionInformation, _, _, _ := cpuid(0, 0)
 	if maxFunctionInformation < 1 {
 		return nil
 	}
-
-	switch {
-	// Check for "GenuineIntel"
-	case ebx0 == 0x756E6547 && ecx0 == 0x6C65746E && edx0 == 0x49656E69:
-		return getDataCacheSizesIntel(maxFunctionInformation)
-	// Check for "AuthenticAMD"
-	case ebx0 == 0x68747541 && ecx0 == 0x444D4163 && edx0 == 0x69746E65:
-		return getDataCacheSizesAMD()
+	// CPUID Fn8000_001D（Fn8000_0001_ECX[22] TopologyExtensions を持つ時）と葉 4 は、同じ欄の並びでキャッシュを
+	// 一つずつ申告する（AMD64 APM 3 巻の E.4.15、Intel SDM の CPUID の葉 4）。どちらの葉を読むかは申告で決める。
+	if maxExtended, _, _, _ := cpuid(0x80000000, 0); maxExtended >= 0x8000001D {
+		if _, _, ecx, _ := cpuid(0x80000001, 0); ecx&(1<<22) != 0 {
+			return cacheParameters(0x8000001D)
+		}
+	}
+	if maxFunctionInformation >= 4 {
+		return cacheParameters(4)
 	}
 	return nil
 }
@@ -36,86 +38,37 @@ func extractBits(arg uint32, l int, r int) uint32 {
 	return (arg >> l) & ((1 << (r - l + 1)) - 1)
 }
 
-func getDataCacheSizesIntel(maxID uint32) []uintptr {
-	// Constants for cache types
+// cacheParameters は、キャッシュの申告の葉 leaf を、副葉 0 から種類 0 が返るまで読む。
+func cacheParameters(leaf uint32) []uintptr {
 	const (
-		noCache          = 0
-		dataCache        = 1
-		instructionCache = 2
-		unifiedCache     = 3
+		dataCache    = 1
+		unifiedCache = 3
 	)
-	if maxID < 4 {
-		return nil
-	}
-
-	// Iterate through CPUID leaf 4 (deterministic cache parameters)
 	var caches []uintptr
-	for i := uint32(0); i < 0xFFFF; i++ {
-		eax, ebx, ecx, _ := cpuid(4, i)
+	for i := uint32(0); ; i++ {
+		eax, ebx, ecx, _ := cpuid(leaf, i)
 
-		cacheType := eax & 0xF // EAX bits 4-0: Cache Type
+		cacheType := eax & 0x1F // EAX[4:0]
 		if cacheType == 0 {
 			break
 		}
-
-		// Report only data caches.
-		if !(cacheType == dataCache || cacheType == unifiedCache) {
+		if cacheType != dataCache && cacheType != unifiedCache {
 			continue
 		}
+		level := extractBits(eax, 5, 7)
 
-		// Guaranteed to always start counting from 1.
-		level := (eax >> 5) & 0x7
+		lineSize := uint64(extractBits(ebx, 0, 11) + 1)
+		partitions := uint64(extractBits(ebx, 12, 21) + 1)
+		ways := uint64(extractBits(ebx, 22, 31) + 1)
+		sets := uint64(ecx) + 1
+		if eax&(1<<9) != 0 { // 全部の way を持つキャッシュの ECX は意味を持たない
+			sets = 1
+		}
+		caches = append(caches, uintptr(ways*partitions*lineSize*sets))
 
-		lineSize := extractBits(ebx, 0, 11) + 1         // Bits 11-0: Line size in bytes - 1
-		partitions := extractBits(ebx, 12, 21) + 1      // Bits 21-12: Physical line partitions - 1
-		ways := extractBits(ebx, 22, 31) + 1            // Bits 31-22: Ways of associativity - 1
-		sets := uint64(ecx) + 1                         // Number of sets - 1
-		size := uint64(ways*partitions*lineSize) * sets // Calculate cache size in bytes
-
-		caches = append(caches, uintptr(size))
-
-		// If we see more than one cache described per level, or they appear
-		// out of order, crash.
-		//
-		// Going by the SDM, it's not clear whether this is actually possible,
-		// so this code is purely defensive.
 		if level != uint32(len(caches)) {
 			panic("expected levels to be in order and for there to be one data/unified cache per level")
 		}
 	}
-	return caches
-}
-
-func getDataCacheSizesAMD() []uintptr {
-	maxExtendedFunctionInformation, _, _, _ := cpuid(0x80000000, 0)
-	if maxExtendedFunctionInformation < 0x80000006 {
-		return nil
-	}
-
-	var caches []uintptr
-
-	_, _, ecx5, _ := cpuid(0x80000005, 0)
-	_, _, ecx6, edx6 := cpuid(0x80000006, 0)
-
-	// The size is return in kb, turning into bytes.
-	l1dSize := uintptr(extractBits(ecx5, 24, 31) << 10)
-	caches = append(caches, l1dSize)
-
-	// Check that L2 cache is present.
-	if l2Assoc := extractBits(ecx6, 12, 15); l2Assoc == 0 {
-		return caches
-	}
-	l2Size := uintptr(extractBits(ecx6, 16, 31) << 10)
-	caches = append(caches, l2Size)
-
-	// Check that L3 cache is present.
-	if l3Assoc := extractBits(edx6, 12, 15); l3Assoc == 0 {
-		return caches
-	}
-	// Specifies the L3 cache size is within the following range:
-	// (L3Size[31:18] * 512KB) <= L3 cache size < ((L3Size[31:18]+1) * 512KB).
-	l3Size := uintptr(extractBits(edx6, 18, 31) * (512 << 10))
-	caches = append(caches, l3Size)
-
 	return caches
 }

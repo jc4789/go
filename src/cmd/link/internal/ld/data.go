@@ -2867,7 +2867,7 @@ func assignAddress(ctxt *Link, sect *sym.Section, n int, s loader.Sym, va uint64
 
 	align := ldr.SymAlign(s)
 	align = max(align, int32(Funcalign))
-	va = uint64(Rnd(int64(va), int64(align)))
+	va = uint64(Rnd(int64(va+nosEntryReserve(ctxt, s)), int64(align)))
 	if sect.Align < align {
 		sect.Align = align
 	}

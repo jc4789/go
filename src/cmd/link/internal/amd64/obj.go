@@ -120,13 +120,11 @@ func archinit(ctxt *ld.Link) {
 		}
 
 	case objabi.Hnocturne: /* .NOS（ld/nos.go） */
-		ld.HEADR = ld.NOSHEADR
-		if *ld.FlagRound == -1 {
-			*ld.FlagRound = 4096
-		}
-		if *ld.FlagTextAddr == -1 {
-			*ld.FlagTextAddr = 0 // イメージはベース 0 でリンクする
-		}
+		// x86-64 の基の頁は 4 KiB（AMD64 APM 第 2 巻 5.1）。頭の領域が最初の頁で、コードは次の頁から。イメージは番地 0 で
+		// リンクし、ファイルの中の位置と番地を同じにする。
+		*ld.FlagRound = 4096
+		ld.HEADR = int32(*ld.FlagRound)
+		*ld.FlagTextAddr = int64(ld.HEADR)
 
 	case objabi.Hwindows: /* PE executable */
 		// ld.HEADR, ld.FlagTextAddr, ld.FlagRound are set in ld.Peinit

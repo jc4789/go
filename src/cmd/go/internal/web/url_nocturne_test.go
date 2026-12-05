@@ -1,6 +1,5 @@
-// Copyright 2026 Nocturne contributors.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
+// SPDX-FileCopyrightText: Nocturne contributors
+// SPDX-License-Identifier: BSD-3-Clause
 
 package web
 
@@ -25,6 +24,6 @@ var urlTests = []struct {
 	},
 	{
 		url:     `file:///Users/User/a.txt`,
-		wantErr: "file の URL にドライブ文字が無い",
+		wantErr: "file の URL が完全なパスを名指していない",
 	},
 }

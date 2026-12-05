@@ -1,5 +1,4 @@
 // Copyright 2017 The Go Authors. All rights reserved.
-// Copyright 2026 Nocturne contributors.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
@@ -13,7 +12,6 @@ import (
 	"debug/elf"
 	"debug/macho"
 	"fmt"
-	"internal/nos"
 	"io"
 )
 
@@ -46,9 +44,6 @@ func FindAndHash(r io.Reader, id string, bufSize int) (matches []int64, hash [32
 	// platforms), the host build ID (GNU build ID, Mach-O UUID) depends on the
 	// Go buildid. So ignore the host build ID, to avoid convergence problem.
 	r = excludeHostBuildID(r, r0)
-
-	// .NOS のイメージのハッシュはビルド ID を覆うので、中身に数えない（Rewrite が計算し直す）。
-	r = excludeNosHashes(r, r0)
 
 	// The strategy is to read the file through buf, looking for id,
 	// but we need to worry about what happens if id is broken up
@@ -112,11 +107,6 @@ func Rewrite(w io.WriterAt, pos []int64, id string) error {
 		}
 	}
 
-	// .NOS なら、イメージのハッシュを計算し直す。
-	if err := rehashNos(w); err != nil {
-		return err
-	}
-
 	// Update Mach-O code signature, if any.
 	if f, cmd, ok := findMachoCodeSignature(w); ok {
 		if codesign.Size(int64(cmd.Dataoff), "a.out") == int64(cmd.Datasize) {
@@ -141,48 +131,6 @@ func excludeMachoCodeSignature(r io.Reader) io.Reader {
 		return r
 	}
 	return &excludedReader{r, 0, int64(cmd.Dataoff), int64(cmd.Dataoff + cmd.Datasize)}
-}
-
-// excludeNosHashes は、.NOS のファイル（Nocturne の common/nos.h）のイメージごとの hash の欄を 0 として読む。
-func excludeNosHashes(r, r0 io.Reader) io.Reader {
-	ra, ok := r0.(io.ReaderAt)
-	if !ok {
-		return r
-	}
-	images, err := nos.Images(ra)
-	if err != nil {
-		return r
-	}
-	for _, img := range images {
-		off := img.HashOffset()
-		r = &excludedReader{r, 0, off, off + int64(len(img.Head.Hash))}
-	}
-	return r
-}
-
-// rehashNos は、.NOS のファイルのイメージごとに、中身から計算したハッシュ（Nocturne の docs/nos.md の 5.9）を書く。
-func rehashNos(w io.WriterAt) error {
-	ra, ok := w.(io.ReaderAt)
-	if !ok {
-		return nil
-	}
-	images, err := nos.Images(ra)
-	if err == nos.ErrNotNOS {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	for _, img := range images {
-		h := sha256.New()
-		if err := img.Hash(h); err != nil {
-			return err
-		}
-		if _, err := w.WriteAt(h.Sum(nil), img.HashOffset()); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func excludeHostBuildID(r, r0 io.Reader) io.Reader {

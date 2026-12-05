@@ -103,7 +103,8 @@ func setCgoAttr(ctxt *Link, file string, pkg string, directives [][]string, host
 	for _, f := range directives {
 		switch f[0] {
 		case "cgo_import_dynamic":
-			if len(f) < 2 || len(f) > 4 {
+			nocturne := ctxt.IsNocturne() && (len(f) == 5 || len(f) == 6)
+			if len(f) < 2 || len(f) > 4 && !nocturne {
 				break
 			}
 
@@ -146,6 +147,9 @@ func setCgoAttr(ctxt *Link, file string, pkg string, directives [][]string, host
 				l.SetSymDynimplib(s, lib)
 				l.SetSymExtname(s, remote)
 				l.SetSymDynimpvers(s, q)
+				if nocturne {
+					nosRecordImport(s, f)
+				}
 				if st != sym.SHOSTOBJ {
 					su := l.MakeSymbolUpdater(s)
 					su.SetType(sym.SDYNIMPORT)
@@ -158,6 +162,13 @@ func setCgoAttr(ctxt *Link, file string, pkg string, directives [][]string, host
 				}
 			}
 
+			continue
+
+		case "cgo_nocturne_entry":
+			if len(f) != 3 || !ctxt.IsNocturne() {
+				break
+			}
+			nosRecordEntry(l.LookupOrCreateSym(f[1], 0), f[2])
 			continue
 
 		case "cgo_import_static":

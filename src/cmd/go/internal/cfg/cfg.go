@@ -1,4 +1,5 @@
 // Copyright 2017 The Go Authors. All rights reserved.
+// Copyright 2026 Nocturne contributors.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
@@ -221,7 +222,7 @@ func ForceHost() {
 	Goarch = runtime.GOARCH
 	ExeSuffix = exeSuffix()
 	GO386 = buildcfg.DefaultGO386
-	GOAMD64 = buildcfg.DefaultGOAMD64
+	GOAMD64 = buildcfg.DefaultGOAMD64For(Goos)
 	GOARM = buildcfg.DefaultGOARM
 	GOARM64 = buildcfg.DefaultGOARM64
 	GOMIPS = buildcfg.DefaultGOMIPS
@@ -474,7 +475,7 @@ var (
 	GOARM64, goARM64Changed     = EnvOrAndChanged("GOARM64", buildcfg.DefaultGOARM64)
 	GOARM, goARMChanged         = EnvOrAndChanged("GOARM", buildcfg.DefaultGOARM)
 	GO386, go386Changed         = EnvOrAndChanged("GO386", buildcfg.DefaultGO386)
-	GOAMD64, goAMD64Changed     = EnvOrAndChanged("GOAMD64", buildcfg.DefaultGOAMD64)
+	GOAMD64, goAMD64Changed     = EnvOrAndChanged("GOAMD64", buildcfg.DefaultGOAMD64For(Goos))
 	GOMIPS, goMIPSChanged       = EnvOrAndChanged("GOMIPS", buildcfg.DefaultGOMIPS)
 	GOMIPS64, goMIPS64Changed   = EnvOrAndChanged("GOMIPS64", buildcfg.DefaultGOMIPS64)
 	GOPPC64, goPPC64Changed     = EnvOrAndChanged("GOPPC64", buildcfg.DefaultGOPPC64)

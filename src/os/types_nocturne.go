@@ -1,7 +1,5 @@
-// Copyright 2009 The Go Authors. All rights reserved.
-// Copyright 2026 Nocturne contributors.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
+// SPDX-FileCopyrightText: Nocturne contributors
+// SPDX-License-Identifier: BSD-3-Clause
 
 package os
 
@@ -10,28 +8,32 @@ import (
 	"time"
 )
 
-// A fileStat is the implementation of FileInfo returned by Stat and Lstat.
+// fileStat は、Stat と Readdir の FileInfo。
 type fileStat struct {
 	name    string
-	path    string // full path; "" for a handle not opened by name
 	size    int64
 	mode    FileMode
 	modTime time.Time
-	sys     any
+	sys     *syscall.Node
 }
 
 func (fs *fileStat) Size() int64        { return fs.size }
 func (fs *fileStat) Mode() FileMode     { return fs.mode }
 func (fs *fileStat) ModTime() time.Time { return fs.modTime }
-func (fs *fileStat) Sys() any           { return fs.sys }
 
-// Nocturne has no links: two stats are the same file when they name the
-// same entry, whatever the spelling of the paths.
-func sameFile(fs1, fs2 *fileStat) bool {
-	e1, ok1 := fs1.sys.(*syscall.Entry)
-	e2, ok2 := fs2.sys.(*syscall.Entry)
-	if ok1 && ok2 {
-		return e1.Id == e2.Id
+func (fs *fileStat) Sys() any {
+	if fs.sys == nil {
+		return nil
 	}
-	return fs1.path != "" && fs1.path == fs2.path
+	return fs.sys
+}
+
+// sameFile は、二つの FileInfo が同じ物か：変わらない (volume_id, node_id) の組で比べる。
+func sameFile(fs1, fs2 *fileStat) bool {
+	return fs1.sys != nil && fs2.sys != nil && fs1.sys.VolumeID == fs2.sys.VolumeID && fs1.sys.NodeID == fs2.sys.NodeID
+}
+
+// atime：Nocturne は読んだ時刻を持たない。
+func atime(fi FileInfo) time.Time {
+	return fi.ModTime()
 }

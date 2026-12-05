@@ -276,7 +276,7 @@ func readBinary(name string, f *os.File) (id string, err error) {
 	//
 	//	Plan 9: 0x20
 	//	Windows: 0x600
-	//	Nocturne (.NOS): 0x2000
+	//	Nocturne (.NOS): 0x1000
 	//
 	data := make([]byte, readSize)
 	_, err = io.ReadFull(f, data)

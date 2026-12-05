@@ -1,55 +1,45 @@
-// Copyright 2011 The Go Authors. All rights reserved.
-// Copyright 2026 Nocturne contributors.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
+// SPDX-FileCopyrightText: Nocturne contributors
+// SPDX-License-Identifier: BSD-3-Clause
 
 package exec
 
 import (
 	"errors"
-	"internal/nocturne/core"
 	"io/fs"
 	"os"
 	"path/filepath"
 )
 
 // ErrNotFound is the error resulting if a path search failed to find an executable file.
-var ErrNotFound = errors.New("program not found")
+var ErrNotFound = errors.New("executable file not found")
 
-// findExecutable accepts any document: Nocturne documents have no
-// permission bits, and the launcher checks that it is a program.
+// findExecutable は、file が起動できる物か：プログラムのノード（loads の型）か、その中のファイル。Nocturne のファイルは
+// 許可の bit を持たず、起動できるかは、起動の時にノードの型で決まる。
 func findExecutable(file string) error {
-	d, err := os.Stat(file)
-	if err != nil {
-		return err
-	}
-	if d.IsDir() {
-		return fs.ErrPermission
-	}
-	return nil
+	_, err := os.Stat(file)
+	return err
 }
 
-// lookPath は、Nocturne のランチャーと同じくプログラムを探す：フォルダーを持たない名前は、パッケージが宣言する
-// コマンドの名前（core.FindProgram）で、PATH は無い。ほかの名前は今のフォルダーの中か、完全なパス。
+// lookPath は、プログラムを探す。区切りを持つ名前は、今のフォルダーの中か完全なパス。区切りを持たない名前は、登録された
+// コマンド（Nocturne の docs/userland.md の 3.3）の名前だが、それを引く口を OS の API はまだ持たないので、見つからない。
+// PATH は無い。
 func lookPath(file string) (string, error) {
 	if err := validateLookPath(filepath.Clean(file)); err != nil {
 		return "", &Error{file, err}
 	}
-	if filepath.Base(file) != file {
-		if err := findExecutable(file); err != nil {
-			return "", &Error{file, err}
-		}
-		return file, nil
-	}
-	path, err := core.Text(func(b []byte) (uint64, error) { return core.FindProgram(file, b) })
-	if err != nil {
+	if filepath.Base(file) == file {
 		return "", &Error{file, ErrNotFound}
 	}
-	return path, nil
+	if err := findExecutable(file); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			err = ErrNotFound
+		}
+		return "", &Error{file, err}
+	}
+	return file, nil
 }
 
-// lookExtensions is a no-op on non-Windows platforms, since
-// they do not restrict executables to specific extensions.
+// lookExtensions：Nocturne は起動できる物を拡張子で決めない。
 func lookExtensions(path, dir string) (string, error) {
 	return path, nil
 }

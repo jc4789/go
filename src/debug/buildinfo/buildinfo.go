@@ -161,11 +161,11 @@ func readRawBuildInfo(r io.ReaderAt) (vers, mod string, err error) {
 		}
 		x = &plan9objExe{f}
 	case bytes.HasPrefix(ident, nos.Magic[:]):
-		images, err := nos.Images(r)
-		if err != nil || len(images) == 0 {
+		regions, err := nos.Regions(r, ^uint64(0))
+		if err != nil {
 			return "", "", errUnrecognizedFormat
 		}
-		x = &nosExe{images[0]}
+		x = &nosExe{r, regions}
 	default:
 		return "", "", errUnrecognizedFormat
 	}
@@ -593,25 +593,27 @@ func (x *plan9objExe) DataReader(addr uint64) (io.ReaderAt, error) {
 	return nil, errors.New("address not mapped")
 }
 
-// nosExe は、.NOS のイメージ（Nocturne の common/nos.h）の exe。組みの情報は最初の DATA のリージョンの先頭にある
-// （cmd/link は .go.buildinfo を Segdata の最初に置く）。アドレスはイメージのベースからのオフセット。
+// nosExe は .NOS のイメージ（Nocturne の common/nos.h）。番地はイメージの中の位置で、ZERO でない領域ではファイルの中の
+// 位置と同じ。組みの情報は最初の DATA の領域の頭にある（cmd/link は .go.buildinfo を Segdata の最初に置く）。
 type nosExe struct {
-	v *nos.View
+	r       io.ReaderAt
+	regions []nos.Region
 }
 
 func (x *nosExe) DataStart() (uint64, uint64) {
-	for _, r := range x.v.Regions {
-		if r.Kind == nos.RegionData {
-			return r.Address, r.FileBytes
+	for _, g := range x.regions {
+		if g.Kind == nos.RegionData {
+			return g.Offset, g.Bytes
 		}
 	}
 	return 0, 0
 }
 
 func (x *nosExe) DataReader(addr uint64) (io.ReaderAt, error) {
-	r, err := x.v.Data(addr)
-	if err != nil {
-		return nil, err
+	for _, g := range x.regions {
+		if g.Kind != nos.RegionZero && addr >= g.Offset && addr-g.Offset < g.Bytes && addr < 1<<63 {
+			return io.NewSectionReader(x.r, int64(addr), int64(min(g.Offset+g.Bytes-addr, 1<<63-1-addr))), nil
+		}
 	}
-	return r, nil
+	return nil, errors.New("address not mapped")
 }

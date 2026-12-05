@@ -1,9 +1,8 @@
 // Copyright 2018 The Go Authors. All rights reserved.
-// Copyright 2026 Nocturne contributors.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-//go:build !nocturne && !plan9
+//go:build !plan9
 
 package os
 

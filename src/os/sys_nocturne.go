@@ -3,11 +3,9 @@
 
 package os
 
-// hostname returns the setting HOSTNAME; a Nocturne machine has no name
-// of its own otherwise.
+import "syscall"
+
+// hostname：機械の名前を読む口は、Nocturne の OS のライブラリーに無い。
 func hostname() (name string, err error) {
-	if name = Getenv("HOSTNAME"); name != "" {
-		return name, nil
-	}
-	return "nocturne", nil
+	return "", NewSyscallError("hostname", syscall.ENOTSUP)
 }

@@ -11,7 +11,7 @@ import (
 )
 
 // Nocturne paths begin with a volume's drive letter (syscall.FullPath completes them):
-// "C:\Users\User\a.txt", with '\' or '/' between names.
+// "C:\Users\User\a.txt", with '\' between names; '/' is a character of a name.
 const (
 	Separator     = '\\' // OS-specific path separator
 	ListSeparator = ';'  // OS-specific path list separator
@@ -43,15 +43,15 @@ func localize(path string) (string, error) {
 	return FromSlash(path), nil
 }
 
-// IsAbs reports whether the path is absolute: whether a separator begins
-// it or follows its drive ("C:\a" or "\a"; "C:a" is in the current folder).
+// IsAbs reports whether the path is absolute: a drive and a separator
+// ("C:\a").
 func IsAbs(path string) bool {
-	return syscall.PathIsComplete(path)
+	return syscall.IsAbs(path)
 }
 
 // volumeNameLen returns the length of the path's drive ("C:"), or 0.
 func volumeNameLen(path string) int {
-	return syscall.PathDriveLength(path)
+	return syscall.VolumeLength(path)
 }
 
 // postClean keeps Clean from giving a relative path a drive: "a/../c:b"

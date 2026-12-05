@@ -5,5 +5,5 @@
 
 package os
 
-// userFolder is only called for GOOS=nocturne.
-func userFolder() string { return "" }
+// programNode is only called for GOOS=nocturne.
+func programNode(typ string) (string, error) { return "", nil }

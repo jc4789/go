@@ -1,18 +1,16 @@
-// Copyright 2011 The Go Authors. All rights reserved.
-// Copyright 2026 Nocturne contributors.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
+// SPDX-FileCopyrightText: Nocturne contributors
+// SPDX-License-Identifier: BSD-3-Clause
 
 package os
 
-import "internal/filepathlite"
+import "syscall"
 
 const (
-	PathSeparator     = filepathlite.Separator     // OS-specific path separator
-	PathListSeparator = filepathlite.ListSeparator // OS-specific path list separator
+	PathSeparator     = '\\' // 名前の区切り
+	PathListSeparator = ';'  // パスを並べる時の区切り
 )
 
-// IsPathSeparator reports whether c is a directory separator character.
+// IsPathSeparator は c が名前の区切りか。'/' は名前の字である。
 func IsPathSeparator(c uint8) bool {
-	return filepathlite.IsPathSeparator(c)
+	return syscall.IsPathSeparator(c)
 }

@@ -1,4 +1,5 @@
 // Copyright 2009 The Go Authors. All rights reserved.
+// Copyright 2026 Nocturne contributors.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
@@ -576,6 +577,9 @@ type g struct {
 	// asynchronously preempted.
 	xRegs xRegPerG
 
+	// os is the operating system's per-G state.
+	os gOS
+
 	// Per-G tracer state.
 	trace gTraceState
 
@@ -839,6 +843,9 @@ type p struct {
 	// Cache of a single pinner object to reduce allocations from repeated
 	// pinner creation.
 	pinnerCache *pinner
+
+	// os is the operating system's per-P state.
+	os pOS
 
 	trace pTraceState
 
@@ -1470,13 +1477,6 @@ var (
 
 	// Total number of gcBgMarkWorker goroutines. Protected by worldsema.
 	gcBgMarkWorkerCount int32
-
-	// Information about what cpu features are available.
-	// Packages outside the runtime should not use these
-	// as they are not an external api.
-	// Set on startup in asm_{386,amd64}.s
-	processorVersionInfo uint32
-	isIntel              bool
 )
 
 // set by cmd/link on arm systems

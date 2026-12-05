@@ -1,8 +1,9 @@
 // Copyright 2013 The Go Authors. All rights reserved.
+// Copyright 2026 Nocturne contributors.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-//go:build unix || (js && wasm) || wasip1 || windows
+//go:build unix || (js && wasm) || nocturne || wasip1 || windows
 
 package runtime
 

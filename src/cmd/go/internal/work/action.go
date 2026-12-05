@@ -1,4 +1,5 @@
 // Copyright 2011 The Go Authors. All rights reserved.
+// Copyright 2026 Nocturne contributors.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
@@ -951,6 +952,10 @@ func (b *Builder) LinkAction(s *modload.Loader, mode, depMode BuildMode, p *load
 			// On Windows, DLL file name is recorded in PE file
 			// export section, so do like on OS X.
 			_, name = filepath.Split(p.Target)
+		} else if cfg.Goos == "nocturne" && p.Target != "" {
+			// .NOS のイメージの頭はイメージの名前を持ち、リンカーはそれを出力のファイル名の幹から作るので、
+			// インストールする名前と同じにする。
+			name = strings.TrimSuffix(filepath.Base(p.Target), cfg.ExeSuffix)
 		}
 		a.Target = a.Objdir + filepath.Join("exe", name) + cfg.ExeSuffix
 		a.built = a.Target

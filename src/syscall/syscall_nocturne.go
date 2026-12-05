@@ -1,44 +1,41 @@
 // SPDX-FileCopyrightText: Nocturne contributors
 // SPDX-License-Identifier: BSD-3-Clause
 
-// Nocturne の syscall。Nocturne は UNIX ではない：資源は型付きのハンドルで、文書とフォルダーは完全なパスで名指し、
-// 位置を指定して読み書きする（共有のカーソルは無い）。チャネルはメッセージを運び、アプリは引き渡すハンドルの表で起動し、
-// アプリのハンドルで止める。シグナルは無い。
-//
-// OS の関数は、生成器が契約 nocturne.core から作った internal/nocturne/core（標準ライブラリーの中）と nocturne/core
-// （ほかのプログラム。Nocturne の docs/contract.md の 7.4）が持つ。ここにあるのは、Go の移植できるパッケージがどの OS
-// にも求める名前（Errno、E* と O_* の値、Getpid、Getwd、Chdir、Mkdir、標準の流れ）と、パスの書き方と、生成した
-// バインディングが C の関数を呼ぶ口（CallFrame、RawCallFrame、CallbackCallFrame、CallbackEntry）だけ。
+// Nocturne の syscall。資源は型付きのハンドルで、プロセスが持つのは、起動のフレームのハンドルと、起動した者が渡した
+// ハンドルだけである（Nocturne の docs/nocturne-native-abi.md の §1、§3、§5）。パスの文字列で物を開く口は OS に無いので、
+// パスは、プロセスが持つノードのハンドルの中で解く（§3 の「ISO C の stdio」と同じ決まり）。標準の入出力、引数の文字列の
+// 並び、プロセスの外から来る環境の変数、シグナルは無い。
 
 package syscall
 
 import (
 	"internal/nocturne/core"
+	"sync"
+	"unicode"
+	"unicode/utf8"
 	"unsafe"
 )
 
 const ImplementsGetwd = true
 
-// Errno は契約 nocturne.core の結果コード。契約の関数が返す失敗はこの型で、Is、Temporary、Timeout は
-// internal/nocturne/core にある。
+// Errno は OS の失敗の種類。
 type Errno = core.Error
 
-// Go の移植できるパッケージが使う結果の名前。
+// Go の移植できるパッケージが使う失敗の名前。
 const (
 	EINVAL       = core.ErrInvalid
 	ENOENT       = core.ErrNotFound
 	EEXIST       = core.ErrExists
 	EPERM        = core.ErrDenied
 	EACCES       = core.ErrDenied
-	ENOTDIR      = core.ErrNotFolder
-	EISDIR       = core.ErrIsFolder
+	ENOTDIR      = core.ErrWrongType
+	EISDIR       = core.ErrWrongType
 	ENOTEMPTY    = core.ErrNotEmpty
-	ENAMETOOLONG = core.ErrNameTooLong
+	ENAMETOOLONG = core.ErrTooLarge
 	EBADF        = core.ErrNoHandle
-	EIO          = core.ErrIo
+	EIO          = core.ErrIO
 	ENOMEM       = core.ErrNoMemory
 	ENOSPC       = core.ErrNoSpace
-	EROFS        = core.ErrReadOnly
 	EAGAIN       = core.ErrNotReady
 	EBUSY        = core.ErrBusy
 	ETIMEDOUT    = core.ErrTimeout
@@ -46,128 +43,305 @@ const (
 	ENOSYS       = core.ErrUnsupported
 	ENOTSUP      = core.ErrUnsupported
 	EOPNOTSUPP   = core.ErrUnsupported
-	ESPIPE       = core.ErrWrongKind
+	ESPIPE       = core.ErrWrongType
 	EINTR        = core.ErrCancelled
-	ECONNRESET   = core.ErrConnectionReset
-	ECONNREFUSED = core.ErrConnectionRefused
-	EADDRINUSE   = core.ErrAddressInUse
-	ENETDOWN     = core.ErrNetworkDown
-	ENOTCONN     = core.ErrNotConnected
-	EHOSTUNREACH = core.ErrUnreachable
 	ERANGE       = core.ErrTooLarge
+	EFAULT       = core.ErrBadAddress
 )
 
-// os.OpenFile の旗。Nocturne は文書を一つの開き方（core.DocumentOpen）で開き、os がこれをその形にする。
+// os.OpenFile の旗。os がこれを開く時の権利と引数の NFrame にする。
 const (
-	O_RDONLY = 0x0
-	O_WRONLY = 0x1
-	O_RDWR   = 0x2
-	O_APPEND = 0x400
-	O_CREAT  = 0x40
-	O_EXCL   = 0x80
-	O_SYNC   = 0x1000
-	O_TRUNC  = 0x200
+	O_RDONLY  = 0x0
+	O_WRONLY  = 0x1
+	O_RDWR    = 0x2
+	O_ACCMODE = 0x3
+	O_CREAT   = 0x40
+	O_EXCL    = 0x80
+	O_TRUNC   = 0x200
+	O_APPEND  = 0x400
+	O_SYNC    = 0x1000
 
-	O_CLOEXEC  = 0 // ハンドルは起動の表でだけ子へ渡る
+	O_CLOEXEC  = 0 // ハンドルは、起動で名指した物だけが子へ渡る
 	O_NONBLOCK = 0
 )
 
-// ---- C の関数を呼ぶ口 ----
-//
-// 生成したバインディング（nocturne/core など。docs/contract.md の 7.4）は、C の引数の並びを runtime の呼び出しの枠に
-// 置き、ここの口に渡す。口は runtime にあり（runtime/contract_nocturne.go）、スレッドのスタックへ移って呼ぶ。
-
-// CallFrame は待ちうる関数を呼ぶ。呼んでいる間、ほかのゴルーチンが P を使える。
-//
-//go:linkname CallFrame runtime.contract_call
-//go:noescape
-func CallFrame(frame unsafe.Pointer)
-
-// RawCallFrame はすぐ戻る関数（契約の deadline_safe）を呼ぶ。P を手放さない。
-//
-//go:linkname RawCallFrame runtime.contract_rawCall
-//go:noescape
-func RawCallFrame(frame unsafe.Pointer)
-
-// CallbackCallFrame は during call のコールバックを持つ関数を呼ぶ。枠はヒープに置き、C から入口が呼ばれると、
-// 呼んだゴルーチンのスタックで枠の callback を呼ぶ。
-//
-//go:linkname CallbackCallFrame runtime.contract_callbackCall
-func CallbackCallFrame(frame unsafe.Pointer)
-
-// CallbackEntry は runtime のコールバックの入口 index（0〜3）の C の関数の番地。
-//
-//go:linkname CallbackEntry runtime.contract_callbackEntry
-func CallbackEntry(index int) uintptr
-
 // ---- パス ----
 //
-// Nocturne のパスはボリュームのドライブ文字で始まり（"C:\Users\User\a.txt"）、名の間は '\' か '/' で、名は大文字と
-// 小文字を区別せずに比べる。ドライブの後ろか先頭に区切りがあれば完全なパス（"\Users" は C:\Users）で、"C:a" と "C:" は
-// "a" と "." と同じく今のフォルダーの中。
+// 完全なパスは、ドライブ文字と ':' と '\' で始まる（"C:\Users\User\a.txt"）。名前の区切りは '\' だけで、'/' は名前の字である
+// （§3 の「名前」）。完全でないパスは今のフォルダーの中で、"." と ".." は字の上で解く（ハンドルは親へ遡れない）。
 
-// IsPathSeparator は c がパスの名の区切りか。
+// IsPathSeparator は c がパスの名前の区切りか。
 func IsPathSeparator(c byte) bool {
-	return c == '\\' || c == '/'
+	return c == '\\'
 }
 
-// PathDriveLength は path の頭のドライブ（"C:"）の長さか 0。
-func PathDriveLength(path string) int {
+// VolumeLength は path の頭のドライブ（"C:"）の長さか 0。
+func VolumeLength(path string) int {
 	if len(path) >= 2 && path[1] == ':' && 'a' <= path[0]|0x20 && path[0]|0x20 <= 'z' {
 		return 2
 	}
 	return 0
 }
 
-// PathIsComplete は path が今のフォルダーによらずに場所を名指すか。
-func PathIsComplete(path string) bool {
-	d := PathDriveLength(path)
-	return d < len(path) && IsPathSeparator(path[d])
+// IsAbs は path が完全なパスか。
+func IsAbs(path string) bool {
+	v := VolumeLength(path)
+	return v > 0 && v < len(path) && path[v] == '\\'
 }
 
-// FullPath は名を完全なパスにする（core.PathComplete：完全でない名は今のフォルダーの中で、"." と ".." は名で解く）。
-// 文書とフォルダーの関数は完全なパスだけを受ける。
+// node は、プロセスが持つノードのハンドルと、その表示の完全なパス。
+type node struct {
+	path string
+	h    core.Handle
+}
+
+var (
+	nodesOnce sync.Once
+	nodes     []node
+
+	wdLock sync.RWMutex
+	wd     string
+)
+
+// heldNodes は、起動のフレームで受け取ったノードのハンドル：program、system、起動した者が渡したハンドルのうちノードの物。
+func heldNodes() []node {
+	nodesOnce.Do(func() {
+		s := core.StartupFrame()
+		for _, h := range append([]core.Handle{s.Program, s.System}, s.Handles()...) {
+			info, f, err := h.Info()
+			if err != nil || f.Text(info.Type) == core.TypeFile {
+				continue
+			}
+			if p, err := h.Path(); err == nil && p != "" {
+				nodes = append(nodes, node{p, h})
+			}
+		}
+	})
+	return nodes
+}
+
+// Clean は、完全なパスの "." と ".." と続いた区切りを字の上で解く。根より上の ".." は根に留まる。
+func Clean(path string) string {
+	v := VolumeLength(path)
+	out := make([]byte, 0, len(path))
+	out = append(out, path[:v]...)
+	out = append(out, '\\')
+	root := len(out)
+	for i := v; i < len(path); {
+		for i < len(path) && path[i] == '\\' {
+			i++
+		}
+		j := i
+		for j < len(path) && path[j] != '\\' {
+			j++
+		}
+		switch name := path[i:j]; name {
+		case "", ".":
+		case "..":
+			k := len(out)
+			for k > root && out[k-1] != '\\' {
+				k--
+			}
+			out = out[:max(k-1, root)]
+		default:
+			if len(out) > root {
+				out = append(out, '\\')
+			}
+			out = append(out, name...)
+		}
+		i = j
+	}
+	return string(out)
+}
+
+// FullPath は、名前を完全なパスにする：完全でない名前は今のフォルダーの中。
 func FullPath(name string) (string, error) {
-	return core.Text(func(b []byte) (uint64, error) { return core.PathComplete(name, b) })
+	if name == "" {
+		return "", ENOENT
+	}
+	if IsAbs(name) {
+		return Clean(name), nil
+	}
+	if VolumeLength(name) > 0 {
+		// "C:a" は、ドライブの今のフォルダーを持たない Nocturne では意味を持たない。
+		return "", EINVAL
+	}
+	dir, err := Getwd()
+	if err != nil {
+		return "", err
+	}
+	if IsPathSeparator(name[0]) {
+		return Clean(dir[:VolumeLength(dir)] + name), nil
+	}
+	return Clean(dir + "\\" + name), nil
 }
 
+// Resolve は、パスを、プロセスが持つノードのハンドル base と、その下の相対の名前 rel にする。完全なパスがどの持つノードの
+// 下にも無ければ ENOENT。rel が空なら、パスは base そのもの。
+func Resolve(path string) (base core.Handle, rel string, err error) {
+	full, err := FullPath(path)
+	if err != nil {
+		return 0, "", err
+	}
+	best := -1
+	for i, n := range heldNodes() {
+		if under(full, n.path) && (best < 0 || len(n.path) > len(nodes[best].path)) {
+			best = i
+		}
+	}
+	if best < 0 {
+		return 0, "", ENOENT
+	}
+	rel = full[len(nodes[best].path):]
+	for len(rel) > 0 && rel[0] == '\\' {
+		rel = rel[1:]
+	}
+	return nodes[best].h, rel, nil
+}
+
+// under は、完全なパス full が、ノードのパス dir かその下か。名前は大文字と小文字を区別せずに比べる（§3）。
+func under(full, dir string) bool {
+	if len(full) < len(dir) || !equalFold(full[:len(dir)], dir) {
+		return false
+	}
+	return len(full) == len(dir) || full[len(dir)] == '\\' || dir[len(dir)-1] == '\\'
+}
+
+// Open は、パスの物を権利 access で、開く時の引数 params（nil でよい）で開く。
+func Open(path string, access uint64, params core.Frame) (core.Handle, error) {
+	base, rel, err := Resolve(path)
+	if err != nil {
+		return 0, err
+	}
+	if rel == "" {
+		if params != nil {
+			return 0, EEXIST
+		}
+		return base.Duplicate(access)
+	}
+	return base.Open(rel, access, params)
+}
+
+// OpenParent は、パスの親のノードを権利 access で開き、最後の名前を返す。
+func OpenParent(path string, access uint64) (core.Handle, string, error) {
+	full, err := FullPath(path)
+	if err != nil {
+		return 0, "", err
+	}
+	i := len(full)
+	for i > 0 && full[i-1] != '\\' {
+		i--
+	}
+	if i <= VolumeLength(full)+1 && i == len(full) {
+		return 0, "", EINVAL
+	}
+	name := full[i:]
+	parent := full[:max(i-1, VolumeLength(full)+1)]
+	h, err := Open(parent, access, nil)
+	return h, name, err
+}
+
+// Mkdir は、ノード path を作る。Nocturne のノードは許可の bit を持たない。作るノードの型は、親が性質 restricts を持つ型
+// （データ、キャッシュ、一時）ならその型で、中の物が同じ扱いを受け続ける。ほかの親の下では、整理のための入れ物
+// node_general。
+func Mkdir(path string, mode uint32) error {
+	parent, name, err := OpenParent(path, core.StoreAccessRead|core.StoreAccessWrite|core.AccessQuery)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	info, f, err := parent.Info()
+	if err != nil {
+		return err
+	}
+	typ := "node_general"
+	if info.Has(f, "restricts") {
+		typ = f.Text(info.Type)
+	}
+	h, err := parent.Open(name, core.AccessQuery, core.StoreOpenFrame(core.StoreOpenCreate|core.StoreOpenNew, typ))
+	if err != nil {
+		return err
+	}
+	return h.Close()
+}
+
+// Getwd は今のフォルダー。始めは、起動したノードのパス。
 func Getwd() (string, error) {
-	return core.Text(core.Folder)
+	wdLock.RLock()
+	dir := wd
+	wdLock.RUnlock()
+	if dir != "" {
+		return dir, nil
+	}
+	p, err := core.StartupFrame().Program.Path()
+	if err != nil {
+		return "", err
+	}
+	if p == "" {
+		return "", ENOENT
+	}
+	return p, nil
 }
 
-// Chdir はアプリの今のフォルダーを変える（core.FolderSet）。起動するアプリはそれを受け継ぐ。
+// Chdir は、プロセスの今のフォルダーを、プロセスが持つノードの下のノード path にする。
 func Chdir(path string) error {
 	full, err := FullPath(path)
 	if err != nil {
 		return err
 	}
-	return core.FolderSet(full)
-}
-
-// Mkdir はフォルダーを作る。Nocturne のフォルダーは許可の bit を持たない。
-func Mkdir(path string, mode uint32) error {
-	full, err := FullPath(path)
+	h, err := Open(full, core.StoreAccessRead|core.AccessQuery, nil)
 	if err != nil {
 		return err
 	}
-	return core.FolderCreate(full)
+	defer h.Close()
+	info, f, err := h.Info()
+	if err != nil {
+		return err
+	}
+	if f.Text(info.Type) == core.TypeFile {
+		return ENOTDIR
+	}
+	wdLock.Lock()
+	wd = full
+	wdLock.Unlock()
+	return nil
 }
 
-// ---- アプリ ----
+// equalFold は、二つの名前の並びが、Unicode の単純な畳み込み（ボリュームの名前の比べ）で同じか。
+func equalFold(a, b string) bool {
+	for a != "" && b != "" {
+		r, n := utf8.DecodeRuneInString(a)
+		s, m := utf8.DecodeRuneInString(b)
+		a, b = a[n:], b[m:]
+		if r == s {
+			continue
+		}
+		f := unicode.SimpleFold(r)
+		for f != r && f != s {
+			f = unicode.SimpleFold(f)
+		}
+		if f != s {
+			return false
+		}
+	}
+	return a == b
+}
+
+// ---- プロセス ----
 
 func Getpid() int {
-	return int(core.AppSelf())
-}
-
-func Getppid() int {
-	id, err := core.AppParent()
-	if err != nil {
-		return 0
+	var info core.ProcessInfo
+	if _, err := core.StartupFrame().Process.QueryInto("info", core.ProcessInfoSchema, unsafe.Pointer(&info),
+		unsafe.Sizeof(info)); err != nil {
+		return -1
 	}
-	return int(id)
+	return int(info.Number)
 }
 
-// Nocturne のアプリは利用者と群の番号を持たない（身元は core.IdentitySelf）。
+// Getppid：プロセスは親を持たない（起動した者は、子のハンドルを持つだけ）。
+func Getppid() int { return -1 }
+
+// プロセスは利用者と群の番号を持たない（権利はハンドルだけで決まる）。
 func Getuid() int  { return -1 }
 func Geteuid() int { return -1 }
 func Getgid() int  { return -1 }
@@ -175,29 +349,42 @@ func Getegid() int { return -1 }
 
 func Getgroups() ([]int, error) { return nil, ENOTSUP }
 
-// アプリの入力、出力、記録の流れ：起動元が渡したハンドル（core.Input、core.Output、core.Log）。渡されなければ -1。
+// 標準の入出力は無い（§5）。os の Stdin、Stdout、Stderr は nil になる。
 var (
-	Stdin  = stream(core.Input)
-	Stdout = stream(core.Output)
-	Stderr = stream(core.Log)
+	Stdin  = -1
+	Stdout = -1
+	Stderr = -1
 )
 
-func stream(get func() (core.Handle, error)) int {
-	h, err := get()
-	if err != nil {
-		return -1
-	}
-	return int(h)
+// SysProcAttr は、Nocturne に固有の起動の選択肢。
+type SysProcAttr struct {
+	// Image は、起動するノードの中の入口のイメージの名前。空なら、プログラムの宣言を持つイメージ。
+	Image string
+	// Job は、新しいプロセスを置く job。0 なら、このプロセスの job。
+	Job core.Handle
+	// Handles は、子へ渡すハンドル（AccessTransfer が要る）。
+	Handles []core.Handle
 }
 
-// Entry は文書とフォルダーの項の記録（契約の entry）。os の FileInfo の Sys はこれを返す。
-type Entry = core.Entry
+// Signal：シグナルは無い。os の Kill は、プロセスを止める操作（N_PROCESS_TERMINATE）。
+type Signal int
 
-// AppEnd はアプリの終わり方（契約の app_end）。os の ProcessState の Sys はこれを返す。
-type AppEnd = core.AppEnd
+func (s Signal) Signal() {}
 
-// SysProcAttr は Nocturne に固有の起動の選択肢。今は無い。
-type SysProcAttr struct{}
+func (s Signal) String() string {
+	switch s {
+	case SIGKILL:
+		return "killed"
+	case SIGINT:
+		return "interrupt"
+	}
+	return "signal"
+}
+
+const (
+	SIGINT  Signal = 2
+	SIGKILL Signal = 9
+)
 
 // ---- 時間 ----
 
@@ -216,4 +403,15 @@ func NsecToTimeval(nsec int64) (tv Timeval) {
 	tv.Usec = nsec % 1e9 / 1e3
 	tv.Sec = nsec / 1e9
 	return
+}
+
+func NsecToTimespec(nsec int64) Timespec {
+	return Timespec{Sec: nsec / 1e9, Nsec: nsec % 1e9}
+}
+
+// Node は、os の FileInfo の Sys が返す、ノードかファイルの記録（問い "info" と N_STORE_LIST の欄）。
+type Node struct {
+	Type             string // 型の名前（node_program、file など）
+	VolumeID, NodeID uint64 // 移しても名前を変えても変わらない組
+	Created          int64  // 壁時計の ns
 }

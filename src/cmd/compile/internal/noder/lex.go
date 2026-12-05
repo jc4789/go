@@ -110,6 +110,12 @@ func (p *noder) pragcgo(pos syntax.Pos, text string) {
 					return
 				}
 			}
+		case buildcfg.GOOS == "nocturne" && (len(f) == 5 || len(f) == 6 && f[5] == "optional") &&
+			!isQuoted(f[1]) && !isQuoted(f[2]) && isQuoted(f[3]) && isQuoted(f[4]):
+			// Nocturne：インポートは (名前, 呼び出しの形の印) で結ぶ（docs/nos.md の 3.4）。5 欄目は形の字（リンカーが
+			// 印の語にする：cmd/link/internal/ld/nos.go の nosShape）、6 欄目の optional は相手に名前が無ければ語を 0 にする。
+			f[3] = strings.Trim(f[3], `"`)
+			f[4] = strings.Trim(f[4], `"`)
 		default:
 			p.error(syntax.Error{Pos: pos, Msg: `usage: //go:cgo_import_dynamic local [remote ["library"]]`})
 			return
@@ -119,6 +125,16 @@ func (p *noder) pragcgo(pos syntax.Pos, text string) {
 		case len(f) == 2 && !isQuoted(f[1]):
 		default:
 			p.error(syntax.Error{Pos: pos, Msg: `usage: //go:cgo_import_static local`})
+			return
+		}
+	case "cgo_nocturne_entry":
+		// Nocturne のネイティブの関数の呼び方の入口（docs/nocturne-native-abi.md の §0）：local は C のコードが関数
+		// ポインターで呼ぶ関数で、引用した値は、その C の関数の型の N! の符号化（前向きの CFI の識別子の元）。
+		switch {
+		case len(f) == 3 && !isQuoted(f[1]) && isQuoted(f[2]):
+			f[2] = strings.Trim(f[2], `"`)
+		default:
+			p.error(syntax.Error{Pos: pos, Msg: `usage: //go:cgo_nocturne_entry local "type"`})
 			return
 		}
 	case "cgo_dynamic_linker":

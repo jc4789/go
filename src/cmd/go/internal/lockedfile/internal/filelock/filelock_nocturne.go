@@ -1,6 +1,5 @@
-// Copyright 2026 Nocturne contributors.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
+// SPDX-FileCopyrightText: Nocturne contributors
+// SPDX-License-Identifier: BSD-3-Clause
 
 package filelock
 
@@ -9,24 +8,25 @@ import (
 	"io/fs"
 )
 
-// 文書の錠は、開いたハンドルごとの byte の範囲の錠（契約の document_claim）。ここでは文書の全部を取り、取れるまで待つ。
-type lockType core.DocumentClaimKind
+// ファイルの錠は、ファイルのどのハンドルでも取れる byte の範囲の錠（N_STORE_LOCK）で、ほかのハンドルの錠だけを締め出す。
+// ここではファイルの全部を取り、取れるまで待つ。
+type lockType uint64
 
 const (
-	readLock  = lockType(core.DocumentClaimKindShared)
-	writeLock = lockType(core.DocumentClaimKindExclusive)
+	readLock  lockType = 1 // 共有
+	writeLock lockType = 0 // 排他
 )
 
 func lock(f File, lt lockType) error {
-	err := core.DocumentClaim(core.Document(f.Fd()), 0, core.DocumentWhole, core.DocumentClaimKind(lt), true)
-	if err != nil {
+	if _, _, err := core.Submit(core.Handle(f.Fd()), core.StoreLock, [4]uint64{0, core.StoreWhole, uint64(lt), 1},
+		nil); err != nil {
 		return &fs.PathError{Op: lt.String(), Path: f.Name(), Err: err}
 	}
 	return nil
 }
 
 func unlock(f File) error {
-	if err := core.DocumentRelease(core.Document(f.Fd()), 0, core.DocumentWhole); err != nil {
+	if _, _, err := core.Submit(core.Handle(f.Fd()), core.StoreUnlock, [4]uint64{0, core.StoreWhole}, nil); err != nil {
 		return &fs.PathError{Op: "Unlock", Path: f.Name(), Err: err}
 	}
 	return nil

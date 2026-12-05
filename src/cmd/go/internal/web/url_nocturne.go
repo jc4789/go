@@ -1,16 +1,15 @@
-// Copyright 2026 Nocturne contributors.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
+// SPDX-FileCopyrightText: Nocturne contributors
+// SPDX-License-Identifier: BSD-3-Clause
 
 package web
 
 import (
 	"errors"
-	"path/filepath"
+	"internal/nocturne/core"
 )
 
-// Nocturne の完全なパスはドライブ文字で始まり（C:\Users\a）、file の URL はそれを file:///C:/Users/a と書く
-// （urlFromFilePath）。ほかの機械の名前（UNC）は無いので、host は空か localhost だけ。
+// file の URL と完全なパス（C:\Users\a）の変換は、中核のライブラリーの n_path_from_url（RFC 8089）が字の上で行う。ほかの
+// 機械の名前は無いので、host は空か localhost だけ。
 func convertFileURLPath(host, path string) (string, error) {
 	if len(path) == 0 || path[0] != '/' {
 		return "", errNotAbsolute
@@ -20,9 +19,9 @@ func convertFileURLPath(host, path string) (string, error) {
 	default:
 		return "", errors.New("file の URL がほかの機械を名指している")
 	}
-	path = filepath.FromSlash(path[1:])
-	if filepath.VolumeName(path) == "" {
-		return "", errors.New("file の URL にドライブ文字が無い")
+	p, err := core.PathFromURL("file://" + path)
+	if err != nil {
+		return "", errors.New("file の URL が完全なパスを名指していない")
 	}
-	return path, nil
+	return p, nil
 }

@@ -147,7 +147,7 @@ var depsRules = `
 	unicode !< path;
 
 	# SYSCALL is RUNTIME plus the packages necessary for basic system calls.
-	RUNTIME, unicode/utf8, unicode/utf16, internal/synctest
+	RUNTIME, unicode, unicode/utf8, unicode/utf16, internal/synctest
 	< internal/syscall/windows/sysdll, syscall/js, internal/nocturne/core
 	< syscall
 	< internal/syscall/unix, internal/syscall/windows, internal/syscall/windows/registry

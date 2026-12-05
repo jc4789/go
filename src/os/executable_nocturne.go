@@ -1,13 +1,11 @@
-// Copyright 2017 The Go Authors. All rights reserved.
-// Copyright 2026 Nocturne contributors.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
+// SPDX-FileCopyrightText: Nocturne contributors
+// SPDX-License-Identifier: BSD-3-Clause
 
 package os
 
 import "internal/nocturne/core"
 
-// executable は、走っているプログラムの文書の完全なパス（core.ProgramPath）。
+// executable は、起動したノード（loads の型）の表示の完全なパス。
 func executable() (string, error) {
-	return core.Text(core.ProgramPath)
+	return core.StartupFrame().Program.Path()
 }

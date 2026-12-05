@@ -1,4 +1,5 @@
 // Copyright 2021 The Go Authors. All rights reserved.
+// Copyright 2026 Nocturne contributors.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
@@ -56,8 +57,25 @@ func envOr(key, value string) string {
 	return value
 }
 
+// goosGOAMD64 は、一つの段だけで組む GOOS の段。Nocturne の x86-64 は v3 の一つのビルドで、v3 より上の機能は
+// 動く時に CPUID で選ぶ（internal/cpu）。
+var goosGOAMD64 = map[string]string{"nocturne": "v3"}
+
+// DefaultGOAMD64For は、goos の GOAMD64 の既定。
+func DefaultGOAMD64For(goos string) string {
+	if v, ok := goosGOAMD64[goos]; ok {
+		return v
+	}
+	return DefaultGOAMD64
+}
+
 func goamd64() int {
-	switch v := envOr("GOAMD64", DefaultGOAMD64); v {
+	v := envOr("GOAMD64", DefaultGOAMD64For(GOOS))
+	if fixed, ok := goosGOAMD64[GOOS]; ok && v != fixed {
+		Error = fmt.Errorf("GOOS=%s の GOAMD64 は %s だけ", GOOS, fixed)
+		v = fixed
+	}
+	switch v {
 	case "v1":
 		return 1
 	case "v2":

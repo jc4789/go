@@ -1,5 +1,4 @@
 // Copyright 2009 The Go Authors. All rights reserved.
-// Copyright 2026 Nocturne contributors.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
@@ -231,7 +230,7 @@ func writeErrStr(s string) {
 //
 //go:nosplit
 func writeErrData(data *byte, n int32) {
-	writeErrStream(unsafe.Pointer(data), n)
+	write(2, unsafe.Pointer(data), n)
 
 	// If crashing, print a copy to the SetCrashOutput fd.
 	gp := getg()

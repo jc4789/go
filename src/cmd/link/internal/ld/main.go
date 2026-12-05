@@ -62,7 +62,6 @@ func init() {
 	flag.Var(&macSDK, "macsdk", "mac SDK version to write in build info (only used in internal linking)")
 	flag.Var(&rpath, "r", "set the ELF dynamic linker search `path` to dir1:dir2:...")
 	flag.Var(&flagW, "w", "disable DWARF generation")
-	flag.Var(&flagNlib, "nlib", "link against the Nocturne library `file` (.NLIB); may be repeated")
 }
 
 // Flags used by the linker. The exported flags are used by the architecture-specific packages.
@@ -446,6 +445,10 @@ func Main(arch *sys.Arch, theArch Arch) {
 	symGroupType := ctxt.symtab(pclnState)
 	bench.Start("dodata")
 	ctxt.dodata(symGroupType)
+	if ctxt.IsNocturne() {
+		bench.Start("nosLayout")
+		ctxt.nosLayout()
+	}
 	bench.Start("address")
 	order := ctxt.address()
 	bench.Start("dwarfcompress")

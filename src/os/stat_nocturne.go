@@ -4,81 +4,59 @@
 package os
 
 import (
-	"internal/bytealg"
 	"internal/filepathlite"
 	"internal/nocturne/core"
 	"syscall"
-	"time"
 )
 
-// entryName is the name of the entry (the rest of the field is 0).
-func entryName(e *core.Entry) string {
-	n := bytealg.IndexByte(e.Name[:], 0)
-	if n < 0 {
-		n = len(e.Name)
+// statHandle は、ノードかファイル h の FileInfo（問い "info"）。name は見せる名前。
+func statHandle(h core.Handle, name string) (*fileStat, error) {
+	info, f, err := h.Info()
+	if err != nil {
+		return nil, err
 	}
-	return string(e.Name[:n])
+	typ := f.Text(info.Type)
+	return newFileStat(name, typ, info.Size, info.Modified,
+		&syscall.Node{Type: typ, VolumeID: info.VolumeID, NodeID: info.NodeID, Created: info.Created}), nil
 }
 
-// fileInfoFromEntry describes the entry at full path path. Nocturne
-// entries have no permission bits; the mode shows what an app may do.
-func fileInfoFromEntry(e *core.Entry, path string) *fileStat {
-	name := entryName(e)
-	if name == "" {
-		name = filepathlite.Base(path)
+// Stat は、開いたファイルの FileInfo。
+func (f *File) Stat() (FileInfo, error) {
+	if f == nil {
+		return nil, ErrInvalid
 	}
-	fs := &fileStat{
-		name:    name,
-		path:    path,
-		size:    int64(e.Size),
-		modTime: time.Unix(e.Modified, int64(e.ModifiedNs)),
-		sys:     e,
+	if f.null {
+		return &fileStat{name: DevNull, mode: ModeDevice | ModeCharDevice | 0o666}, nil
 	}
-	switch e.Kind {
-	case core.KindFolder:
-		fs.mode = ModeDir | 0777
-		fs.size = 0
-	case core.KindDevice:
-		fs.mode = ModeDevice | 0666
-	default:
-		fs.mode = 0666
+	fs, err := statHandle(core.Handle(f.pfd.Sysfd), filepathlite.Base(f.name))
+	if err != nil {
+		return nil, &PathError{Op: "stat", Path: f.name, Err: err}
 	}
-	return fs
+	return fs, nil
 }
 
-func joinFolder(folder, name string) string {
-	if folder != "" && IsPathSeparator(folder[len(folder)-1]) {
-		return folder + name
-	}
-	return folder + string(PathSeparator) + name
-}
-
-// statNolog implements Stat for Nocturne.
+// statNolog は Stat の実装。権利は問いだけを求めるので、起動のためにだけ開けるノード（ほかのプログラム）も問える。
 func statNolog(name string) (FileInfo, error) {
 	if name == DevNull {
-		return &fileStat{name: DevNull, path: DevNull, mode: ModeDevice | ModeCharDevice | 0666}, nil
+		return &fileStat{name: DevNull, mode: ModeDevice | ModeCharDevice | 0o666}, nil
 	}
-	full, err := syscall.FullPath(name)
+	h, err := syscall.Open(name, core.AccessQuery, nil)
 	if err != nil {
 		return nil, &PathError{Op: "stat", Path: name, Err: err}
 	}
-	e := new(core.Entry)
-	if err := core.EntryInfo(full, e); err != nil {
+	defer h.Close()
+	fs, err := statHandle(h, filepathlite.Base(name))
+	if err != nil {
 		return nil, &PathError{Op: "stat", Path: name, Err: err}
 	}
-	return fileInfoFromEntry(e, filepathlite.Clean(full)), nil
+	return fs, nil
 }
 
-// lstatNolog implements Lstat for Nocturne, which has no links.
+// lstatNolog：Nocturne はリンクを持たないので、Stat と同じ。
 func lstatNolog(name string) (FileInfo, error) {
 	fi, err := statNolog(name)
-	if err != nil {
-		err.(*PathError).Op = "lstat"
+	if e, ok := err.(*PathError); ok {
+		e.Op = "lstat"
 	}
 	return fi, err
-}
-
-// For testing.
-func atime(fi FileInfo) time.Time {
-	return fi.ModTime()
 }

@@ -6,11 +6,13 @@ package net
 import (
 	"context"
 	"internal/nocturne/core"
+	"internal/poll"
+	"internal/strconv"
 	"time"
 )
 
-// Nocturne は住所を機械の resolver で引く（core.NetResolve：A と AAAA、全部のアプリに一つの cache。答えは RFC 6724 の
-// 6 の順）。ほかの記録は Go の DNS の client が同じ server へ問う（dnsReadConfig）。PreferGo か Dial のある Resolver の
+// Nocturne は住所を機械の名前引き（net.NLIB の n_net_lookup：A と AAAA、全部のプログラムに一つの cache）で引く。ほかの
+// 記録は、Go の DNS の client が同じ server（n_net_resolvers）へ問う（dnsReadConfig）。PreferGo か Dial のある Resolver の
 // 引きも全部そちら。
 
 // Nocturne に名前の固定の表は無い：どの名前も resolver へ行くので、どの引きもこれを読まない。
@@ -47,70 +49,90 @@ func (r *Resolver) lookupIP(ctx context.Context, network, host string) ([]IPAddr
 		ips, _, err := r.goLookupIPCNAMEOrder(ctx, network, host, hostLookupDNS, getSystemDNSConfig())
 		return ips, err
 	}
-	var families core.DnsFamily // 空なら両方
+	var families uint64 // 0 は両方
 	switch network {
 	case "ip4":
-		families = core.DnsFamilyIpv4
+		families = core.LookupIPv4
 	case "ip6":
-		families = core.DnsFamilyIpv6
+		families = core.LookupIPv6
 	}
 	return systemLookupIP(ctx, host, families)
 }
 
-// systemLookupIP はシステムの resolver に host の住所を問う。ctx が取り消されると、取り消しのチャネルの片方を閉じて
-// 問いの待ちを終わらせる（core.NetResolve の cancel）。
-func systemLookupIP(ctx context.Context, host string, families core.DnsFamily) ([]IPAddr, error) {
-	var cancel []core.Handle
+// systemLookupIP は、機械の名前引き（サービス network：A と AAAA、全部のプログラムに一つの cache）に host の住所を問う。
+// 仕事は net.NLIB の中で進み、答えが届くたびに netpoll の完了の待ち行列へ完了が置かれる。答えは RFC 6724 の 6 の順に
+// 並べ替える。ctx の期限と取り消しは、答えの待ちに効く。
+func systemLookupIP(ctx context.Context, host string, families uint64) ([]IPAddr, error) {
+	var fd poll.FD
+	if err := fd.Init(0, false, 0, 0); err != nil {
+		return nil, newDNSError(err, host, "")
+	}
+	defer fd.Close()
+	cq, key := fd.Key()
+	task, err := core.Lookup(host, families, core.Handle(cq), key)
+	if err != nil {
+		return nil, newDNSError(err, host, "")
+	}
+	defer task.End()
 	if done := ctx.Done(); done != nil {
-		watched, closer, err := core.ChannelPair()
-		if err != nil {
-			return nil, newDNSError(err, host, "")
+		if d, ok := ctx.Deadline(); ok {
+			fd.SetReadDeadline(d)
 		}
-		defer core.HandleClose(core.Handle(watched))
 		finished := make(chan struct{})
-		closed := make(chan struct{})
+		defer close(finished)
 		go func() {
 			select {
 			case <-done:
+				fd.SetReadDeadline(aLongTimeAgo)
 			case <-finished:
 			}
-			core.HandleClose(core.Handle(closer))
-			close(closed)
 		}()
-		defer func() {
-			close(finished)
-			<-closed
-		}()
-		cancel = []core.Handle{core.Handle(watched)}
 	}
-	var result core.DnsResult
-	var ips []core.NetIp
-	n, err := core.NetResolve(host, families, nil, core.ClockNever, cancel, nil, &result)
-	for err == nil && n > uint64(len(ips)) {
-		ips = make([]core.NetIp, n)
-		n, err = core.NetResolve(host, families, nil, core.ClockNever, cancel, ips, &result)
+	var ips []core.IP
+	status := uint64(core.LookupOK)
+	for last := false; !last; {
+		var a core.LookupAnswer
+		_, err := fd.ReadReady(func() (int, error) {
+			var err error
+			a, err = task.Take()
+			return 0, err
+		})
+		if err == poll.ErrDeadlineExceeded {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, newDNSError(mapErr(ctxErr), host, "")
+			}
+			return nil, newDNSError(errTimeout, host, "")
+		}
+		if err != nil {
+			return nil, newDNSError(err, host, "")
+		}
+		if a.Status == core.LookupOK {
+			ips = append(ips, a.Addresses...)
+		} else if status == core.LookupOK || status == core.LookupNoData {
+			status = a.Status
+		}
+		last = a.Last
 	}
-	if err == nil && n > 0 {
-		addrs := make([]IPAddr, n)
+	if len(ips) > 0 {
+		if net, err := netClass(); err == nil {
+			core.NetSort(net, ips)
+		}
+		addrs := make([]IPAddr, len(ips))
 		for i := range addrs {
 			ip, zone := ipOf(ips[i])
 			addrs[i] = IPAddr{IP: ip, Zone: zone}
 		}
 		return addrs, nil
 	}
-	switch {
-	case err == core.ErrCancelled || result.Status == core.DnsStatusCancelled:
+	switch status {
+	case core.LookupCancelled:
 		return nil, newDNSError(mapErr(ctx.Err()), host, "")
-	case err == nil, err == core.ErrNotFound, result.Status == core.DnsStatusFormat,
-		result.Status == core.DnsStatusNxdomain, result.Status == core.DnsStatusNodata:
-		return nil, newDNSError(errNoSuchHost, host, "")
-	case err == core.ErrTimeout || result.Status == core.DnsStatusTimeout:
+	case core.LookupTimeout:
 		return nil, newDNSError(errTimeout, host, "")
-	case result.Status == core.DnsStatusServfail, result.Status == core.DnsStatusUnreachable,
-		result.Status == core.DnsStatusResource:
+	case core.LookupServFail, core.LookupRefused, core.LookupUnreachable, core.LookupResource:
 		return nil, newDNSError(errServerTemporarilyMisbehaving, host, "")
 	}
-	return nil, newDNSError(err, host, "")
+	return nil, newDNSError(errNoSuchHost, host, "")
 }
 
 func (r *Resolver) lookupPort(ctx context.Context, network, service string) (int, error) {
@@ -141,25 +163,23 @@ func (r *Resolver) lookupAddr(ctx context.Context, addr string) ([]string, error
 	return r.goLookupPTR(ctx, addr, hostLookupDNS, getSystemDNSConfig())
 }
 
-// dnsReadConfig は Go の DNS の client にシステムの resolver を教える：機械の DNS の server（core.NetDnsServers、port
-// 53）。Nocturne に resolver の文書は無いので、名前は読まない。
+// dnsReadConfig は、Go の DNS の client に、機械の名前引きが聞く server（n_net_resolvers）を教える。Nocturne に
+// resolver の設定のファイルは無いので、名前は読まない。問いの時間と回数は、Go の DNS の client の既定。
 func dnsReadConfig(string) *dnsConfig {
 	conf := &dnsConfig{
 		ndots:    1,
 		timeout:  5 * time.Second,
 		attempts: 2,
 	}
-	servers, err := netList(core.NetDnsServers)
+	servers, err := core.NetResolvers()
 	for _, server := range servers {
-		ip, zone := ipOf(server.Ip)
+		ip, zone := ipOf(server.IP)
 		host := ip.String()
 		if zone != "" {
 			host += "%" + zone
 		}
-		conf.servers = append(conf.servers, JoinHostPort(host, "53"))
+		conf.servers = append(conf.servers, JoinHostPort(host, strconv.Itoa(int(server.Port))))
 	}
-	if err != nil || len(conf.servers) == 0 {
-		conf.servers = defaultNS
-	}
+	conf.err = err
 	return conf
 }

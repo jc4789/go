@@ -5,8 +5,8 @@ package signal
 
 import "os"
 
-// Nocturne has no signals: an app is stopped through its app handle, and
-// it ends at once. Notify accepts any os.Signal, and none ever arrives.
+// Nocturne にシグナルは無い：プロセスは、そのハンドルを持つ者が止め（N_PROCESS_TERMINATE）、すぐ終わる。Notify はどの
+// os.Signal も受け付け、どれも届かない。
 
 const numSig = 0
 

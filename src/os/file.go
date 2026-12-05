@@ -527,12 +527,8 @@ func UserCacheDir() (string, error) {
 		dir += "/lib/cache"
 
 	case "nocturne":
-		// Apps keep what they cache in a folder of their own in AppData.
-		dir = userFolder()
-		if dir == "" {
-			return "", errors.New("this app has no user folder")
-		}
-		dir += `\AppData`
+		// A program keeps what it caches in a cache node under its own node.
+		return programNode("node_cache")
 
 	default: // Unix
 		dir = Getenv("XDG_CACHE_HOME")
@@ -588,12 +584,8 @@ func UserConfigDir() (string, error) {
 		dir += "/lib"
 
 	case "nocturne":
-		// Apps keep their settings in a folder of their own in AppData.
-		dir = userFolder()
-		if dir == "" {
-			return "", errors.New("this app has no user folder")
-		}
-		dir += `\AppData`
+		// A program keeps its settings in a data node under its own node.
+		return programNode("node_data")
 
 	default: // Unix
 		dir = Getenv("XDG_CONFIG_HOME")
@@ -627,10 +619,9 @@ func UserHomeDir() (string, error) {
 	case "plan9":
 		env, enverr = "home", "$home"
 	case "nocturne":
-		if dir := userFolder(); dir != "" {
-			return dir, nil
-		}
-		return "", errors.New("this app has no user folder")
+		// A program keeps what is its user's in a data node under its own
+		// node.
+		return programNode("node_data")
 	}
 	if v := Getenv(env); v != "" {
 		return v, nil

@@ -159,6 +159,7 @@ var allowedStdPragmas = map[string]bool{
 	"go:cgo_export_dynamic": true,
 	"go:cgo_import_static":  true,
 	"go:cgo_import_dynamic": true,
+	"go:cgo_nocturne_entry": true,
 	"go:cgo_ldflag":         true,
 	"go:cgo_dynamic_linker": true,
 	"go:embed":              true,

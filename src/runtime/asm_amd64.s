@@ -9,6 +9,118 @@
 #include "textflag.h"
 #include "cgo/abi_amd64.h"
 
+#ifdef GOOS_nocturne
+// ゴルーチンの切り替え（stack_nocturne.go）。シャドウスタックの命令は Go のアセンブラーに無いので、符号で書く
+// （Intel SDM 第 2 巻の RDSSP と INCSSP）。
+#define RDSSPQ_AX	BYTE $0xF3; BYTE $0x48; BYTE $0x0F; BYTE $0x1E; BYTE $0xC8
+#define INCSSPQ_AX	BYTE $0xF3; BYTE $0x48; BYTE $0x0F; BYTE $0xAE; BYTE $0xE8
+
+// NOCTURNE_SWITCH は、頼み（mOS.req*）を置いたゴルーチン（R14。M は BX）を止めて g0 へ移る。g0 の仕事の後でゴルーチンが
+// 動き直すと、その次の命令から続く（R14 と、§0 で保たれるレジスターは保たれ、ほかは壊れる）。n_stack_switch が保つ値を
+// 積むのは g の中の park で、ゴルーチンのスタックではない（止まっている間にスタックが写されてもよい）。
+#define NOCTURNE_SWITCH \
+	LEAQ	(g_os+gOS_park+const_nocturneParkBytes)(R14), SP; \
+	ANDQ	$~15, SP; \
+	LEAQ	(g_os+gOS_point)(R14), AX; \
+	LEAQ	(m_mOS+mOS_g0point)(BX), DX; \
+	MOVQ	runtime·_n_stack_switch(SB), R11; \
+	CALL	R11
+
+// nocturneShadowTo は、シャドウスタックのポインターを CX まで進めて戻る。この呼び出しの戻りの番地も外れるので、ret で
+// なく戻りの番地へ跳ぶ。INCSSPQ が一度に進めるのは 255 語まで。AX、CX、R11 を壊す。
+TEXT nocturneShadowTo<>(SB),NOSPLIT|NOFRAME,$0
+	RDSSPQ_AX
+	SUBQ	AX, CX
+	SHRQ	$3, CX
+again:
+	TESTQ	CX, CX
+	JZ	done
+	MOVQ	$255, AX
+	CMPQ	CX, AX
+	JAE	2(PC)
+	MOVQ	CX, AX
+	INCSSPQ_AX
+	SUBQ	AX, CX
+	JMP	again
+done:
+	POPQ	R11
+	JMP	R11
+
+// nocturneResume は、mcall か morestack で止まったゴルーチン（R14）が gogo で動き直す所：止まった時の戻りの番地と、
+// recovery が外すフレームの戻りの番地（gOS.pop 語）をシャドウスタックから外し、sched へ跳ぶ。
+TEXT nocturneResume<>(SB),NOSPLIT|NOFRAME,$0
+	XORPS	X15, X15
+	RDSSPQ_AX
+	MOVQ	(g_os+gOS_pop)(R14), CX
+	SHLQ	$3, CX
+	ADDQ	AX, CX
+	CALL	nocturneShadowTo<>(SB)
+	MOVQ	(g_sched+gobuf_sp)(R14), SP
+	MOVQ	(g_sched+gobuf_ctxt)(R14), DX
+	MOVQ	(g_sched+gobuf_bp)(R14), BP
+	MOVQ	$0, (g_sched+gobuf_sp)(R14)
+	MOVQ	$0, (g_sched+gobuf_ctxt)(R14)
+	MOVQ	$0, (g_sched+gobuf_bp)(R14)
+	MOVQ	(g_sched+gobuf_pc)(R14), BX
+	JMP	BX
+
+// nocturneG0 は、ゴルーチンが頼みを置いて g0 へ移った時に g0 が動き直す所（R14 は g0）。スタックを g0.sched.sp から、
+// シャドウスタックを mstart1 の高さから使い直して頼まれた仕事をし、戻る仕事なら頼んだゴルーチンへ戻る。
+TEXT nocturneG0<>(SB),NOSPLIT|NOFRAME,$0
+again:
+	get_tls(CX)
+	MOVQ	R14, g(CX)
+	XORPS	X15, X15
+	MOVQ	g_m(R14), BX
+	MOVQ	(m_mOS+mOS_shadowBase)(BX), CX
+	CALL	nocturneShadowTo<>(SB)
+	MOVQ	(g_sched+gobuf_sp)(R14), SP
+	MOVQ	$0, BP
+	MOVQ	(m_mOS+mOS_reqKind)(BX), AX
+	CMPQ	AX, $const_nocturneReqMcall
+	JEQ	mcall
+	CMPQ	AX, $const_nocturneReqNewstack
+	JEQ	newstack
+	CMPQ	AX, $const_nocturneReqSystemstack
+	JEQ	systemstack
+	// nocturneReqCall：§0 の関数を、16 byte に揃えたスタックで呼ぶ。
+	ANDQ	$~15, SP
+	MOVQ	(m_mOS+mOS_reqFn)(BX), R11
+	MOVQ	(m_mOS+mOS_reqArg)(BX), AX
+	CALL	R11
+	MOVQ	g_m(R14), BX
+	MOVQ	AX, (m_mOS+mOS_reqRet)(BX)
+	JMP	back
+systemstack:
+	MOVQ	(m_mOS+mOS_reqFn)(BX), DX
+	MOVQ	0(DX), DI
+	CALL	DI
+	MOVQ	g_m(R14), BX
+	JMP	back
+mcall:
+	MOVQ	(m_mOS+mOS_reqG)(BX), AX
+	MOVQ	(m_mOS+mOS_reqFn)(BX), DX
+	PUSHQ	AX	// open up space for fn's arg spill slot
+	MOVQ	0(DX), R12
+	CALL	R12	// fn(g)
+	POPQ	AX
+	JMP	runtime·badmcall2(SB)
+newstack:
+	CALL	runtime·newstack(SB)
+	CALL	runtime·abort(SB)	// crash if newstack returns
+back:
+	// 頼んだゴルーチンへ戻る。g0 はここで止まり、次の頼みで nocturneG0 から動く。
+	MOVQ	(m_mOS+mOS_reqG)(BX), SI
+	get_tls(CX)
+	MOVQ	SI, g(CX)
+	ANDQ	$~15, SP
+	LEAQ	(m_mOS+mOS_g0point)(BX), AX
+	LEAQ	(g_os+gOS_point)(SI), DX
+	MOVQ	runtime·_n_stack_switch(SB), R11
+	CALL	R11
+	JMP	again
+#endif
+
 // _rt0_amd64 is common startup code for most amd64 systems when using
 // internal linking. This is the entry point for the program from the
 // kernel for an ordinary -buildmode=exe program. The stack holds the
@@ -166,27 +278,6 @@ TEXT runtime·rt0_go(SB),NOSPLIT|NOFRAME|TOPFRAME,$0
 	MOVQ	BX, (g_stack+stack_lo)(DI)
 	MOVQ	SP, (g_stack+stack_hi)(DI)
 
-	// find out information about the processor we're on
-	MOVL	$0, AX
-	CPUID
-	CMPL	AX, $0
-	JE	nocpuinfo
-
-	CMPL	BX, $0x756E6547  // "Genu"
-	JNE	notintel
-	CMPL	DX, $0x49656E69  // "ineI"
-	JNE	notintel
-	CMPL	CX, $0x6C65746E  // "ntel"
-	JNE	notintel
-	MOVB	$1, runtime·isIntel(SB)
-
-notintel:
-	// Load EAX=1 cpuid flags
-	MOVL	$1, AX
-	CPUID
-	MOVL	AX, runtime·processorVersionInfo(SB)
-
-nocpuinfo:
 	// Nocturne は cgo を持たない（cmd/dist の cgoEnabled）ので、_cgo_init を呼ばずに needtls へ進む。
 #ifndef GOOS_nocturne
 	// if there is an _cgo_init, call it.
@@ -247,7 +338,7 @@ needtls:
 #endif
 #ifdef GOOS_nocturne
 	// Nocturne は TLS を設定しない：FS の基底は中核のライブラリーのもので、このスレッドのプログラムの TLS
-	// （g の場所 -8(FS)）は中核のライブラリーが作ってある。
+	// （g の場所 0(FS)）は中核のライブラリーが作ってある。
 	JMP ok
 #else
 
@@ -389,7 +480,16 @@ TEXT runtime·breakpoint(SB),NOSPLIT,$0-0
 	RET
 
 TEXT runtime·asminit(SB),NOSPLIT,$0-0
-	// No per-thread init.
+#ifdef GOOS_nocturne
+	// mstart1 の中のシャドウスタックの高さ（この関数の戻りの番地の一語の上）。g0 はこの高さから仕事を始め直す。
+	RDSSPQ_AX
+	ADDQ	$8, AX
+	get_tls(CX)
+	MOVQ	g(CX), CX
+	MOVQ	g_m(CX), CX
+	MOVQ	AX, (m_mOS+mOS_shadowBase)(CX)
+#endif
+	// No other per-thread init.
 	RET
 
 TEXT runtime·mstart(SB),NOSPLIT|TOPFRAME|NOFRAME,$0
@@ -415,6 +515,38 @@ TEXT runtime·gogo(SB), NOSPLIT, $0-8
 	MOVQ	0(DX), CX		// make sure g != nil
 	JMP	gogo<>(SB)
 
+#ifdef GOOS_nocturne
+// gogo は g0 の上で呼ぶ。ゴルーチンへは n_stack_switch で移り、g0 はそこで止まる（stack_nocturne.go）。
+TEXT gogo<>(SB), NOSPLIT|NOFRAME, $0
+	get_tls(CX)
+	MOVQ	g(CX), R14
+	MOVQ	g_m(R14), R8
+	CMPQ	R14, m_g0(R8)
+	JEQ	2(PC)
+	CALL	runtime·abort(SB)
+	CMPQ	DX, R14
+	JEQ	self
+	MOVQ	DX, g(CX)
+	ANDQ	$~15, SP
+	LEAQ	(m_mOS+mOS_g0point)(R8), AX
+	LEAQ	(g_os+gOS_point)(DX), DX
+	MOVQ	runtime·_n_stack_switch(SB), R11
+	CALL	R11
+	JMP	nocturneG0<>(SB)
+self:
+	// g0 の sched（mstart1 から mstart0 へ戻る所）：シャドウスタックも mstart1 から戻った高さにする。
+	MOVQ	(m_mOS+mOS_shadowBase)(R8), CX
+	ADDQ	$8, CX
+	CALL	nocturneShadowTo<>(SB)
+	MOVQ	gobuf_sp(BX), SP
+	MOVQ	gobuf_ctxt(BX), DX
+	MOVQ	gobuf_bp(BX), BP
+	MOVQ	$0, gobuf_sp(BX)
+	MOVQ	$0, gobuf_ctxt(BX)
+	MOVQ	$0, gobuf_bp(BX)
+	MOVQ	gobuf_pc(BX), BX
+	JMP	BX
+#else
 TEXT gogo<>(SB), NOSPLIT, $0
 	get_tls(CX)
 	MOVQ	DX, g(CX)
@@ -427,6 +559,7 @@ TEXT gogo<>(SB), NOSPLIT, $0
 	MOVQ	$0, gobuf_bp(BX)
 	MOVQ	gobuf_pc(BX), BX
 	JMP	BX
+#endif
 
 // func mcall(fn func(*g))
 // Switch to m->g0's stack, call fn(g).
@@ -462,6 +595,14 @@ nosecret:
 	JNE	goodm
 	JMP	runtime·badmcall(SB)
 goodm:
+#ifdef GOOS_nocturne
+	MOVQ	DX, (m_mOS+mOS_reqFn)(BX)
+	MOVQ	$const_nocturneReqMcall, (m_mOS+mOS_reqKind)(BX)
+	MOVQ	R14, (m_mOS+mOS_reqG)(BX)
+	MOVQ	$1, (g_os+gOS_pop)(R14)
+	NOCTURNE_SWITCH
+	JMP	nocturneResume<>(SB)
+#endif
 	MOVQ	R14, AX		// AX (and arg 0) = g
 	MOVQ	SI, R14		// g = g.m.g0
 	get_tls(CX)		// Set G in TLS
@@ -478,6 +619,28 @@ goodm:
 	POPQ	AX
 	JMP	runtime·badmcall2(SB)
 	RET
+
+#ifdef GOOS_nocturne
+// func mcallexit(fn func(*g))
+// 終わったゴルーチンから g0 へ移り、fn(g) を呼ぶ。シャドウスタックを全部外し、戻りの番地を積まずに n_stack_switch へ
+// 入る：止めた所へは移らない（g を使い直すゴルーチンは n_stack_prepare の入口から始まる）ので、n_stack_switch は
+// 復元の印を、新しく予約した時と同じ最後の語に書く。
+TEXT runtime·mcallexit<ABIInternal>(SB), NOSPLIT|NOFRAME, $0-8
+	MOVQ	g_m(R14), BX
+	MOVQ	AX, (m_mOS+mOS_reqFn)(BX)
+	MOVQ	$const_nocturneReqMcall, (m_mOS+mOS_reqKind)(BX)
+	MOVQ	R14, (m_mOS+mOS_reqG)(BX)
+	MOVQ	(g_os+gOS_shadow)(R14), CX
+	ADDQ	(g_os+gOS_shadowBytes)(R14), CX
+	CALL	nocturneShadowTo<>(SB)
+	LEAQ	(g_os+gOS_park+const_nocturneParkBytes)(R14), SP
+	ANDQ	$~15, SP
+	PUSHQ	$0	// 使われない戻りの番地
+	LEAQ	(g_os+gOS_point)(R14), AX
+	LEAQ	(m_mOS+mOS_g0point)(BX), DX
+	MOVQ	runtime·_n_stack_switch(SB), R11
+	JMP	R11
+#endif
 
 // systemstack_switch is a dummy routine that systemstack leaves at the bottom
 // of the G stack. We need to distinguish the routine that
@@ -528,6 +691,19 @@ nosecret:
 	// which is useful for stack unwinding.
 	// Save our state in g->sched. Pretend to
 	// be systemstack_switch if the G stack is scanned.
+#ifdef GOOS_nocturne
+	MOVQ	AX, R14
+	CALL	gosave_systemstack_switch<>(SB)
+	MOVQ	DI, (m_mOS+mOS_reqFn)(BX)
+	MOVQ	$const_nocturneReqSystemstack, (m_mOS+mOS_reqKind)(BX)
+	MOVQ	R14, (m_mOS+mOS_reqG)(BX)
+	NOCTURNE_SWITCH
+	MOVQ	(g_sched+gobuf_sp)(R14), SP
+	MOVQ	(g_sched+gobuf_bp)(R14), BP
+	MOVQ	$0, (g_sched+gobuf_sp)(R14)
+	MOVQ	$0, (g_sched+gobuf_bp)(R14)
+	RET
+#endif
 	CALL	gosave_systemstack_switch<>(SB)
 
 	// switch to g0
@@ -653,6 +829,14 @@ nosecret:
 #endif
 
 	// Call newstack on m->g0's stack.
+#ifdef GOOS_nocturne
+	MOVQ	DI, R14
+	MOVQ	$1, (g_os+gOS_pop)(R14)
+	MOVQ	$const_nocturneReqNewstack, (m_mOS+mOS_reqKind)(BX)
+	MOVQ	R14, (m_mOS+mOS_reqG)(BX)
+	NOCTURNE_SWITCH
+	JMP	nocturneResume<>(SB)
+#endif
 	MOVQ	m_g0(BX), BX
 	MOVQ	BX, g(CX)
 	MOVQ	(g_sched+gobuf_sp)(BX), SP
@@ -982,6 +1166,25 @@ nosecret:
 	MOVQ	arg+8(FP), BX
 	MOVQ	SP, DX
 
+#ifdef GOOS_nocturne
+	// g0 に呼ばせる（stack_nocturne.go）。
+	MOVQ	DI, R14
+	CALL	gosave_systemstack_switch<>(SB)
+	MOVQ	AX, (m_mOS+mOS_reqFn)(R8)
+	MOVQ	BX, (m_mOS+mOS_reqArg)(R8)
+	MOVQ	$const_nocturneReqCall, (m_mOS+mOS_reqKind)(R8)
+	MOVQ	R14, (m_mOS+mOS_reqG)(R8)
+	MOVQ	R8, BX
+	NOCTURNE_SWITCH
+	MOVQ	(g_sched+gobuf_sp)(R14), SP
+	MOVQ	(g_sched+gobuf_bp)(R14), BP
+	MOVQ	$0, (g_sched+gobuf_sp)(R14)
+	MOVQ	$0, (g_sched+gobuf_bp)(R14)
+	MOVQ	g_m(R14), R8
+	MOVQ	(m_mOS+mOS_reqRet)(R8), AX
+	MOVL	AX, ret+16(FP)
+	RET
+#endif
 	// Switch to system stack.
 	// The original frame pointer is stored in BP,
 	// which is useful for stack unwinding.
@@ -1290,6 +1493,23 @@ TEXT _cgo_topofstack(SB),NOSPLIT,$0
 // The top-most function running on a goroutine
 // returns to goexit+PCQuantum.
 TEXT runtime·goexit(SB),NOSPLIT|TOPFRAME|NOFRAME,$0-0
+#ifdef GOOS_nocturne
+	// n_stack_prepare の入口 void goexit(void *)（stack_nocturne.go の gosStart）：sched の関数を、newproc1 が作った
+	// スタックの上から呼ぶ。呼び出しが積む戻りの番地は、gostartcall がそこに置いた goexit の番地の代わりになる。
+	ENDBR64
+	get_tls(CX)
+	MOVQ	g(CX), R14
+	XORPS	X15, X15
+	MOVQ	(g_sched+gobuf_sp)(R14), SP
+	ADDQ	$8, SP
+	MOVQ	(g_sched+gobuf_ctxt)(R14), DX
+	MOVQ	(g_sched+gobuf_pc)(R14), BX
+	MOVQ	$0, BP
+	MOVQ	$0, (g_sched+gobuf_sp)(R14)
+	MOVQ	$0, (g_sched+gobuf_ctxt)(R14)
+	MOVQ	$0, (g_sched+gobuf_bp)(R14)
+	CALL	BX
+#endif
 	BYTE	$0x90	// NOP
 	CALL	runtime·goexit1(SB)	// does not return
 	// traceback from goexit1 must hit code range of goexit

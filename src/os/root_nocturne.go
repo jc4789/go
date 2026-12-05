@@ -1,15 +1,11 @@
-// Copyright 2024 The Go Authors. All rights reserved.
-// Copyright 2026 Nocturne contributors.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
-
-//go:build nocturne
+// SPDX-FileCopyrightText: Nocturne contributors
+// SPDX-License-Identifier: BSD-3-Clause
 
 package os
 
-import (
-	"internal/filepathlite"
-)
+import "internal/filepathlite"
+
+// Nocturne のノードの木はリンクを持たないので、Root の外へ出る名前は字の上で決まる。
 
 func checkPathEscapes(r *Root, name string) error {
 	if r.root.closed.Load() {

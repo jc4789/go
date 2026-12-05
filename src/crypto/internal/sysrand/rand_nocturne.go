@@ -1,14 +1,11 @@
-// Copyright 2023 The Go Authors. All rights reserved.
-// Copyright 2026 Nocturne contributors.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
+// SPDX-FileCopyrightText: Nocturne contributors
+// SPDX-License-Identifier: BSD-3-Clause
 
 package sysrand
 
 import "internal/nocturne/core"
 
-// read は b を系の乱数で埋める（core.Random は全部を埋めるか失敗する）。
+// read は、b をシステムのエントロピーで埋める（n_random は全部を埋めるか失敗する）。
 func read(b []byte) error {
-	_, err := core.Random(b)
-	return err
+	return core.Random(b)
 }

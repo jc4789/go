@@ -1,4 +1,5 @@
 // Copyright 2022 The Go Authors. All rights reserved.
+// Copyright 2026 Nocturne contributors.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
@@ -200,6 +201,10 @@ retry:
 		return nil, 0
 	case p&(align-1) == 0:
 		return unsafe.Pointer(p), size + align
+	case GOOS == "nocturne":
+		// Nocturne では予約の一部を外せない（n_memory_release は予約の全体を外す）。揃った所から size を使い、前後は
+		// 予約のまま残す（frame を約束しないので、番地のほかに費用は無い）。
+		return unsafe.Pointer(alignUp(p, align)), size
 	case GOOS == "windows":
 		// On Windows we can't release pieces of a
 		// reservation, so we release the whole thing and

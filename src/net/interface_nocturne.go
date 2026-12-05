@@ -4,37 +4,51 @@
 package net
 
 import (
-	"internal/bytealg"
 	"internal/nocturne/core"
+	"internal/strconv"
 	"os"
+	"unsafe"
 )
 
-// interface の番号は adapter の id（1 から、起動の間変わらない）、名前は adapter の実装の名と番号（"rtl8125.0"）。
-// 住所はカーネルの住所の表（IPv4 と IPv6）。
+// interface の番号は adapter の id（1 から、起動の間変わらない。loopback は 1）で、名前はその番号の字（IPv6 の住所の
+// zone と同じ）。adapter と住所は、網の級の問い "adapters" と "addresses" の記録の並び。
+
+// netRecords は、網の級の問い name（スキーマ schema）の答えの、一つ T の記録の並び。
+func netRecords[T any](name string, schema core.Schema) ([]T, error) {
+	net, err := netClass()
+	if err != nil {
+		return nil, err
+	}
+	f, err := net.Query(name)
+	if err != nil {
+		return nil, err
+	}
+	if !f.Is(schema) {
+		return nil, core.ErrCorrupt
+	}
+	p, n := f.Records(unsafe.Sizeof(*new(T)))
+	return append([]T(nil), unsafe.Slice((*T)(p), n)...), nil
+}
 
 func interfaceTable(ifindex int) ([]Interface, error) {
-	list, err := netList(core.NetAdapters)
+	list, err := netRecords[core.NetAdapter]("adapters", core.NetAdaptersSchema)
 	if err != nil {
-		return nil, os.NewSyscallError("netadapters", err)
+		return nil, os.NewSyscallError("adapters", err)
 	}
 	var table []Interface
 	for i := range list {
 		a := &list[i]
-		if a.Flags&core.NetAdapterFlagsPresent == 0 || (ifindex != 0 && ifindex != int(a.Id)) {
+		if a.Flags&core.NetAdapterPresent == 0 || (ifindex != 0 && ifindex != int(a.ID)) {
 			continue
 		}
-		name := a.Name[:]
-		if n := bytealg.IndexByte(name, 0); n >= 0 {
-			name = name[:n]
-		}
-		ifi := Interface{Index: int(a.Id), MTU: int(a.Mtu), Name: string(name), Flags: FlagUp}
-		if a.Flags&core.NetAdapterFlagsLoopback != 0 {
+		ifi := Interface{Index: int(a.ID), MTU: int(a.MTU), Name: strconv.Itoa(int(a.ID)), Flags: FlagUp}
+		if a.Flags&core.NetAdapterLoopback != 0 {
 			ifi.Flags |= FlagLoopback
 		} else {
 			ifi.Flags |= FlagBroadcast | FlagMulticast
-			ifi.HardwareAddr = HardwareAddr(append([]byte(nil), a.Mac[:]...))
+			ifi.HardwareAddr = HardwareAddr(append([]byte(nil), a.MAC[:6]...))
 		}
-		if a.Flags&core.NetAdapterFlagsLink != 0 {
+		if a.Flags&core.NetAdapterLink != 0 {
 			ifi.Flags |= FlagRunning
 		}
 		table = append(table, ifi)
@@ -42,37 +56,24 @@ func interfaceTable(ifindex int) ([]Interface, error) {
 	return table, nil
 }
 
-// netList は、容量まで書いて全部の数を返す一覧の関数 fill の全部。呼ぶ間に増えれば読み直す。
-func netList[T any](fill func([]T) (uint64, error)) ([]T, error) {
-	var list []T
-	for {
-		n, err := fill(list)
-		if err != nil {
-			return nil, err
-		}
-		if n <= uint64(len(list)) {
-			return list[:n], nil
-		}
-		list = make([]T, n)
-	}
-}
+// N_NET_DUPLICATE（enum n_net_address_state）：重なりが見つかった住所で、使われない。
+const netAddressDuplicate = 3
 
-// interfaceAddrTable は ifi（nil は全部）の住所。重なりの見つかった住所（core.NetAddressStateDuplicate）は使われない
-// ので除く。
+// interfaceAddrTable は、ifi（nil は全部）の住所。重なりの見つかった住所は除く。
 func interfaceAddrTable(ifi *Interface) ([]Addr, error) {
-	list, err := netList(core.NetAddresses)
+	list, err := netRecords[core.NetAddress]("addresses", core.NetAddressesSchema)
 	if err != nil {
-		return nil, os.NewSyscallError("netaddresses", err)
+		return nil, os.NewSyscallError("addresses", err)
 	}
 	var addrs []Addr
 	for i := range list {
 		a := &list[i]
-		if a.State == core.NetAddressStateDuplicate || (ifi != nil && ifi.Index != int(a.Adapter)) {
+		if a.State == netAddressDuplicate || (ifi != nil && ifi.Index != int(a.Adapter)) {
 			continue
 		}
-		ip, _ := ipOf(a.Ip)
+		ip, _ := ipOf(a.IP)
 		bits := 8 * IPv6len
-		if a.Ip.Family == core.NetFamilyIpv4 {
+		if a.IP.Family == core.NetIPv4 {
 			bits = 8 * IPv4len
 		}
 		addrs = append(addrs, &IPNet{IP: ip, Mask: CIDRMask(int(a.Prefix), bits)})
@@ -80,7 +81,7 @@ func interfaceAddrTable(ifi *Interface) ([]Addr, error) {
 	return addrs, nil
 }
 
-// interfaceMulticastAddrTable：入った群の一覧を読む呼出しは系に無い。
+// interfaceMulticastAddrTable：入った群の一覧を読む問いは、網の級に無い。
 func interfaceMulticastAddrTable(ifi *Interface) ([]Addr, error) {
 	return nil, nil
 }

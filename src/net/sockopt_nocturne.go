@@ -5,40 +5,46 @@ package net
 
 import (
 	"internal/nocturne/core"
+	"runtime"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
-// TCP の選びは接続か listener の core.TcpOptions（Nagle、keep-alive、輪の大きさ）。listener の選びは受けた接続の初めの
+// TCP の選びは接続か listener の N_TCP_OPTIONS（Nagle、keep-alive、輪の大きさ）。listener の選びは受けた接続の初めの
 // 値。linger と、multicast の送りの adapter と loopback の選びは系に無い。
 
 // maxListenerBacklog は 0：Accept を待つ接続の数はシステムの既定。
 func maxListenerBacklog() int { return 0 }
 
-func concurrentThreadsLimit() int { return 500 }
+// concurrentThreadsLimit は、名前引きなどで同時に止めてよいスレッドの数：使える CPU の数。Nocturne の名前引きは
+// 完了の待ちで、スレッドを止めない。
+func concurrentThreadsLimit() int { return runtime.NumCPU() }
 
 // changeTCPOptions は socket の今の TCP の選びを読んで change を当て、置き直す。
-func changeTCPOptions(fd *netFD, change func(*core.TcpOptions)) error {
+func changeTCPOptions(fd *netFD, change func(*core.TCPOptionsInfo)) error {
 	if fd.udp {
 		return syscall.ENOTSUP
 	}
 	var err error
 	if e := fd.pfd.RawControl(func(uintptr) {
-		var o core.TcpOptions
-		if err = core.TcpConfigure(core.Tcp(fd.id), nil, &o); err != nil {
+		var o core.TCPOptionsInfo
+		read := core.TCPOptionsRequest{Was: &o}
+		if _, err = fd.handle().Do(core.TCPOptions, unsafe.Pointer(&read), unsafe.Sizeof(read)); err != nil {
 			return
 		}
-		// 置く時の輪の大きさの 0 は変えない
+		// 置く時の輪の大きさの 0 は変えない。
 		o.SendBytes, o.ReceiveBytes = 0, 0
 		change(&o)
-		err = core.TcpConfigure(core.Tcp(fd.id), &o, nil)
+		set := core.TCPOptionsRequest{Set: &o}
+		_, err = fd.handle().Do(core.TCPOptions, unsafe.Pointer(&set), unsafe.Sizeof(set))
 	}); e != nil {
 		return e
 	}
 	return wrapSyscallError("setsockopt", err)
 }
 
-func onOff(v bool) uint32 {
+func onOff(v bool) uint64 {
 	if v {
 		return 1
 	}
@@ -46,27 +52,27 @@ func onOff(v bool) uint32 {
 }
 
 func setNoDelay(fd *netFD, noDelay bool) error {
-	return changeTCPOptions(fd, func(o *core.TcpOptions) { o.NoDelay = onOff(noDelay) })
+	return changeTCPOptions(fd, func(o *core.TCPOptionsInfo) { o.NoDelay = onOff(noDelay) })
 }
 
 func setReadBuffer(fd *netFD, bytes int) error {
 	if bytes <= 0 {
 		return syscall.EINVAL
 	}
-	return changeTCPOptions(fd, func(o *core.TcpOptions) { o.ReceiveBytes = uint64(bytes) })
+	return changeTCPOptions(fd, func(o *core.TCPOptionsInfo) { o.ReceiveBytes = uint64(bytes) })
 }
 
 func setWriteBuffer(fd *netFD, bytes int) error {
 	if bytes <= 0 {
 		return syscall.EINVAL
 	}
-	return changeTCPOptions(fd, func(o *core.TcpOptions) { o.SendBytes = uint64(bytes) })
+	return changeTCPOptions(fd, func(o *core.TCPOptionsInfo) { o.SendBytes = uint64(bytes) })
 }
 
 func setLinger(fd *netFD, sec int) error { return syscall.ENOTSUP }
 
 func setKeepAlive(fd *netFD, keepalive bool) error {
-	return changeTCPOptions(fd, func(o *core.TcpOptions) { o.KeepaliveOn = onOff(keepalive) })
+	return changeTCPOptions(fd, func(o *core.TCPOptionsInfo) { o.KeepaliveOn = onOff(keepalive) })
 }
 
 // keep-alive の時間は ns のまま渡す（RFC 9293 の 3.8.4）。0 は Go の既定、負は変えない。
@@ -77,7 +83,7 @@ func setKeepAliveIdle(fd *netFD, d time.Duration) error {
 	} else if d < 0 {
 		return nil
 	}
-	return changeTCPOptions(fd, func(o *core.TcpOptions) { o.KeepaliveIdle = uint64(d) })
+	return changeTCPOptions(fd, func(o *core.TCPOptionsInfo) { o.KeepaliveIdle = uint64(d) })
 }
 
 func setKeepAliveInterval(fd *netFD, d time.Duration) error {
@@ -86,7 +92,7 @@ func setKeepAliveInterval(fd *netFD, d time.Duration) error {
 	} else if d < 0 {
 		return nil
 	}
-	return changeTCPOptions(fd, func(o *core.TcpOptions) { o.KeepaliveInterval = uint64(d) })
+	return changeTCPOptions(fd, func(o *core.TCPOptionsInfo) { o.KeepaliveInterval = uint64(d) })
 }
 
 func setKeepAliveCount(fd *netFD, n int) error {
@@ -95,7 +101,7 @@ func setKeepAliveCount(fd *netFD, n int) error {
 	} else if n < 0 {
 		return nil
 	}
-	return changeTCPOptions(fd, func(o *core.TcpOptions) { o.KeepaliveProbes = uint32(n) })
+	return changeTCPOptions(fd, func(o *core.TCPOptionsInfo) { o.KeepaliveProbes = uint64(n) })
 }
 
 func setIPv4MulticastInterface(fd *netFD, ifi *Interface) error { return syscall.ENOTSUP }
@@ -113,7 +119,7 @@ func joinIPv6Group(fd *netFD, ifi *Interface, ip IP) error {
 }
 
 // udpJoin は UDP の socket で群に入る（IPv4 は IGMPv3、IPv6 は MLDv2）。adapter は ifi か、無ければ zone の adapter。
-// 群の族が socket の手元の族と違えばシステムが断る。
+// 群の family が socket の手元の family と違えば網が断る。
 func udpJoin(fd *netFD, ifi *Interface, ip IP, zone string) error {
 	if !fd.udp {
 		return syscall.ENOTSUP
@@ -122,12 +128,14 @@ func udpJoin(fd *netFD, ifi *Interface, ip IP, zone string) error {
 	if !ok {
 		return errAddress(ip)
 	}
-	adapter := uint32(0)
+	args := core.NetJoin{Group: group, Join: 1}
 	if ifi != nil {
-		adapter = uint32(ifi.Index)
+		args.Adapter = uint64(ifi.Index)
 	}
 	var err error
-	if e := fd.pfd.RawControl(func(uintptr) { err = core.UdpJoin(core.Udp(fd.id), &group, adapter, true) }); e != nil {
+	if e := fd.pfd.RawControl(func(uintptr) {
+		_, err = fd.handle().Do(core.UDPJoin, unsafe.Pointer(&args), unsafe.Sizeof(args))
+	}); e != nil {
 		return e
 	}
 	return wrapSyscallError("setsockopt", err)

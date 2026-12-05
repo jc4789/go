@@ -1,134 +1,111 @@
-// Copyright 2009 The Go Authors. All rights reserved.
-// Copyright 2026 Nocturne contributors.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
+// SPDX-FileCopyrightText: Nocturne contributors
+// SPDX-License-Identifier: BSD-3-Clause
 
 package os
 
 import (
-	"internal/bytealg"
-	"internal/strconv"
+	"errors"
 	"internal/nocturne/core"
+	"internal/poll"
+	"internal/strconv"
 	"runtime"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
-// Nocturne has no signals. Both of these stop the app (core.AppStop).
+// Nocturne のプロセス（Nocturne の docs/nocturne-native-abi.md の §5）：起動はノード（loads の型）からで、起動した者は
+// 子のハンドルを持ち、それで子を問い、終わりを見張り、止める。子へ渡るのは、起動のフレームの NFrame とハンドルだけ。
+
+// 起動のシグナル：止める（Kill）だけがある。
 var (
-	Interrupt Signal = stopSignal("interrupt")
-	Kill      Signal = stopSignal("kill")
+	Interrupt Signal = syscall.SIGINT
+	Kill      Signal = syscall.SIGKILL
 )
 
-type stopSignal string
+// errNoArguments：起動の引数の NFrame の形を、OS の API はまだ決めていない。
+var errNoArguments = errors.New("nocturne: the core library defines no argument frame for a launch")
 
-func (s stopSignal) String() string { return string(s) }
-func (stopSignal) Signal()          {}
-
-// launchList は文字列の並びを、起動の求め（core.Launch）の形にする：各項の後ろに 0 の byte を置いて並べた文。項の中の
-// 0 の byte は区切りと見分けられないので、syscall.EINVAL。
-func launchList(items []string) (string, error) {
-	var b []byte
-	for _, item := range items {
-		if bytealg.IndexByteString(item, 0) >= 0 {
-			return "", syscall.EINVAL
-		}
-		b = append(b, item...)
-		b = append(b, 0)
+// startProcess は、name のノードからプロセスを起動する。name がファイルなら、その親のノードの、その名前のイメージを
+// 入口にする。環境の変数はプロセスの中だけの物で、子へ渡らない。
+func startProcess(name string, argv []string, attr *ProcAttr) (*Process, error) {
+	if len(argv) > 1 {
+		return nil, &PathError{Op: "fork/exec", Path: name, Err: errNoArguments}
 	}
-	return string(b), nil
+	const access = core.StoreAccessLaunch | core.AccessCommon
+	program, err := syscall.Open(name, access, nil)
+	if err != nil {
+		return nil, &PathError{Op: "fork/exec", Path: name, Err: err}
+	}
+	defer program.Close()
+	var launch core.Launch
+	var image string
+	if info, f, err := program.Info(); err == nil && f.Text(info.Type) == core.TypeFile {
+		parent, child, err := syscall.OpenParent(name, access)
+		if err != nil {
+			return nil, &PathError{Op: "fork/exec", Path: name, Err: err}
+		}
+		defer parent.Close()
+		launch.Program, image = parent, child
+	} else {
+		launch.Program = program
+	}
+	var handles []core.Handle
+	if sys := attr.Sys; sys != nil {
+		if sys.Image != "" {
+			image = sys.Image
+		}
+		launch.Job = sys.Job
+		handles = sys.Handles
+	}
+	if launch.Job == 0 {
+		launch.Job = core.StartupFrame().Job
+	}
+	launch.Image = core.MakeText(image)
+	launch.SetHandles(handles)
+	h, err := core.LaunchProcess(&launch)
+	runtime.KeepAlive(image)
+	runtime.KeepAlive(handles)
+	if err != nil {
+		return nil, &PathError{Op: "fork/exec", Path: name, Err: err}
+	}
+	var info core.ProcessInfo
+	if _, err := h.QueryInto("info", core.ProcessInfoSchema, unsafe.Pointer(&info), unsafe.Sizeof(info)); err != nil {
+		h.Close()
+		return nil, NewSyscallError("query", err)
+	}
+	return newHandleProcess(int(info.Number), uintptr(h)), nil
 }
 
-// startProcess launches the program with core.AppLaunch. attr.Files[0], [1] and [2] are the new app's input, output
-// and log streams, and attr.Files[3+i] its handle i (none for a nil File or DevNull); attr.Dir becomes its current
-// folder. 起動元が実行できる記憶を新しく作る権利を持てば、起動の選択肢 execute がそれも渡す（go run と go test は利用者の
-// フォルダーで組んだプログラムを起動し、その起動は権利を要る）。
-func startProcess(name string, argv []string, attr *ProcAttr) (p *Process, err error) {
-	path, err := syscall.FullPath(name)
-	if err != nil {
-		return nil, &PathError{Op: "launch", Path: name, Err: err}
+// withHandle は、プロセスのハンドルで f を呼ぶ。
+func (p *Process) withHandle(f func(handle uintptr)) error {
+	handle, status := p.handleTransientAcquire()
+	switch status {
+	case statusDone:
+		return ErrProcessDone
+	case statusReleased:
+		return errProcessReleased
 	}
-	env := attr.Env
-	if env == nil {
-		env = syscall.Environ()
-	}
-	folder := ""
-	if attr.Dir != "" {
-		dir, err := syscall.FullPath(attr.Dir)
-		if err != nil {
-			return nil, &PathError{Op: "chdir", Path: attr.Dir, Err: err}
-		}
-		var e core.Entry
-		if err := core.EntryInfo(dir, &e); err != nil {
-			return nil, &PathError{Op: "chdir", Path: attr.Dir, Err: err}
-		}
-		if e.Kind != core.KindFolder {
-			return nil, &PathError{Op: "chdir", Path: attr.Dir, Err: syscall.ENOTDIR}
-		}
-		folder = dir
-	}
-	arguments, err := launchList(argv)
-	if err != nil {
-		return nil, &PathError{Op: "launch", Path: name, Err: err}
-	}
-	environment, err := launchList(env)
-	if err != nil {
-		return nil, &PathError{Op: "launch", Path: name, Err: err}
-	}
-	given := func(f *File) core.Handle {
-		if f != nil && f.sysfd >= 0 && f.kind > 0 {
-			return core.Handle(f.sysfd)
-		}
-		return -1
-	}
-	streams := [3]core.Handle{-1, -1, -1}
-	var handles []core.Handle
-	for i, f := range attr.Files {
-		if i < len(streams) {
-			streams[i] = given(f)
-		} else {
-			handles = append(handles, given(f))
-		}
-	}
-	launch := core.Launch{
-		Input:         streams[0],
-		Output:        streams[1],
-		Log:           streams[2],
-		Interrupts:    -1,
-		IdentityGrant: -1,
-		Table:         -1,
-		Options:       core.LaunchOptionsExecute,
-	}
-	launch.SetArguments(arguments)
-	launch.SetEnvironment(environment)
-	launch.SetHandles(handles)
-	launch.SetFolder(folder)
-	launch.Terminal = core.LaunchTerminal(streams[0], streams[1], streams[2])
-	h, e := core.AppLaunch(path, &launch)
-	runtime.KeepAlive(arguments)
-	runtime.KeepAlive(environment)
-	runtime.KeepAlive(handles)
-	runtime.KeepAlive(folder)
-	for _, f := range attr.Files {
-		// the handles must stay open until the launch has copied them
-		runtime.KeepAlive(f)
-	}
-	if e != nil {
-		return nil, &PathError{Op: "launch", Path: name, Err: e}
-	}
-	id, _ := core.AppId(h)
-	return newHandleProcess(int(id), uintptr(h)), nil
+	defer p.handleTransientRelease()
+	f(handle)
+	return nil
 }
 
 func (ph *processHandle) closeHandle() {
-	core.HandleClose(core.Handle(ph.handle))
+	core.Handle(ph.handle).Close()
+}
+
+// findProcess：プロセスを番号で開く口は無い（ハンドルは、起動した者と、渡された者だけが持つ）。
+func findProcess(pid int) (*Process, error) {
+	return nil, NewSyscallError("FindProcess", syscall.ENOTSUP)
+}
+
+func (p *Process) kill() error {
+	return p.signal(Kill)
 }
 
 func (p *Process) signal(sig Signal) error {
-	if sig != Kill && sig != Interrupt {
-		return syscall.ENOTSUP
-	}
-	h, status := p.handleTransientAcquire()
+	handle, status := p.handleTransientAcquire()
 	switch status {
 	case statusDone:
 		return ErrProcessDone
@@ -136,21 +113,18 @@ func (p *Process) signal(sig Signal) error {
 		return syscall.EINVAL
 	}
 	defer p.handleTransientRelease()
-	if err := core.AppStop(core.App(h), 0); err != nil {
-		if err == core.ErrStopped || err == core.ErrNotFound {
-			return ErrProcessDone
-		}
-		return NewSyscallError("stop", err)
+	if sig != Kill {
+		return syscall.ENOTSUP
+	}
+	if _, err := core.Handle(handle).Do(core.ProcessTerminate, nil, 0); err != nil {
+		return NewSyscallError("terminate", err)
 	}
 	return nil
 }
 
-func (p *Process) kill() error {
-	return p.signal(Kill)
-}
-
-func (p *Process) wait() (ps *ProcessState, err error) {
-	h, status := p.handleTransientAcquire()
+// wait は、子の終わりを見張り（N_PROCESS_ENDED）、終わり方を問う。
+func (p *Process) wait() (*ProcessState, error) {
+	handle, status := p.handleTransientAcquire()
 	switch status {
 	case statusDone:
 		return nil, ErrProcessDone
@@ -158,62 +132,50 @@ func (p *Process) wait() (ps *ProcessState, err error) {
 		return nil, syscall.EINVAL
 	}
 	defer p.handleTransientRelease()
-
-	ps = &ProcessState{pid: p.Pid}
-	if err := core.AppResult(core.App(h), core.ClockNever, &ps.end); err != nil {
+	h := core.Handle(handle)
+	watch, err := h.Duplicate(core.AccessWatch | core.AccessQuery)
+	if err != nil {
 		return nil, NewSyscallError("wait", err)
 	}
+	var fd poll.FD
+	if err := fd.Init(int64(watch), false, core.ProcessEnded, 0); err != nil {
+		watch.Close()
+		return nil, NewSyscallError("wait", err)
+	}
+	defer fd.Close()
+	var end core.ProcessEnd
+	if _, err := fd.ReadReady(func() (int, error) {
+		_, err := h.QueryInto("end", core.ProcessEndSchema, unsafe.Pointer(&end), unsafe.Sizeof(end))
+		return 0, err
+	}); err != nil {
+		return nil, NewSyscallError("wait", err)
+	}
+	var usage core.ProcessUsage
+	h.QueryInto("usage", core.UsageSchema, unsafe.Pointer(&usage), unsafe.Sizeof(usage))
 	p.doRelease(statusDone)
-	return ps, nil
+	return &ProcessState{pid: p.Pid, end: end, cpu: time.Duration(usage.CPUNs)}, nil
 }
 
-func (p *Process) withHandle(f func(handle uintptr)) error {
-	h, status := p.handleTransientAcquire()
-	switch status {
-	case statusDone:
-		return ErrProcessDone
-	case statusReleased:
-		return syscall.EINVAL
-	}
-	defer p.handleTransientRelease()
-	f(h)
-	return nil
-}
-
-// findProcess opens the running app with identifier pid.
-func findProcess(pid int) (p *Process, err error) {
-	h, err := core.AppOpen(uint64(pid))
-	if err != nil {
-		if err == core.ErrNotFound || err == core.ErrNoApp {
-			return nil, ErrProcessDone
-		}
-		return nil, NewSyscallError("open", err)
-	}
-	return newHandleProcess(pid, uintptr(h)), nil
-}
-
-// ProcessState stores information about a process, as reported by Wait.
+// ProcessState は、Wait が返す、終わったプロセスの終わり方。
 type ProcessState struct {
-	pid int            // The app's identifier.
-	end core.AppEnd // How it ended.
+	pid int
+	end core.ProcessEnd
+	cpu time.Duration
 }
 
-// Pid returns the process id of the exited process.
+// Pid は、終わったプロセスの番号。
 func (p *ProcessState) Pid() int {
 	return p.pid
 }
 
-// exited tells whether the app ended itself with a code; a fault, an abort
-// or a stop is not an exit.
 func (p *ProcessState) exited() bool {
-	return p.end.Kind == core.AppEndKindExited
+	return p.end.Kind == core.ProcessExited
 }
 
 func (p *ProcessState) success() bool {
-	return p.exited() && p.end.HowExited().Code == 0
+	return p.end.Kind == core.ProcessExited && p.end.Code == 0
 }
 
-// sys is how the app ended, a *syscall.AppEnd.
 func (p *ProcessState) sys() any {
 	return &p.end
 }
@@ -222,8 +184,9 @@ func (p *ProcessState) sysUsage() any {
 	return nil
 }
 
+// userTime と systemTime：Nocturne が数えるのは、全部のスレッドが走った時間だけ。
 func (p *ProcessState) userTime() time.Duration {
-	return 0
+	return p.cpu
 }
 
 func (p *ProcessState) systemTime() time.Duration {
@@ -234,19 +197,27 @@ func (p *ProcessState) String() string {
 	if p == nil {
 		return "<nil>"
 	}
-	text, err := core.Text(func(b []byte) (uint64, error) { return core.AppEndText(&p.end, b) })
-	if err != nil {
-		return "ended (kind " + strconv.Itoa(int(p.end.Kind)) + ")"
+	switch p.end.Kind {
+	case core.ProcessExited:
+		return "exit status " + strconv.FormatInt(p.end.Code, 10)
+	case core.ProcessAborted:
+		return "aborted"
+	case core.ProcessFaulted:
+		return "faulted: exception " + strconv.FormatInt(int64(p.end.Exception), 10)
+	case core.ProcessExhausted:
+		return "resources exhausted"
+	case core.ProcessForeignCall:
+		return "entered the kernel outside the system entry page"
+	case core.ProcessStopped:
+		return "stopped"
 	}
-	return text
+	return "ended"
 }
 
-// ExitCode returns the exit code of the exited process, or -1
-// if the process hasn't exited or ended another way (a fault, an
-// abort, a stop).
+// ExitCode は、終わったプロセスの終わりの値。プロセスが自分で終わらなかったか、終わっていなければ -1。
 func (p *ProcessState) ExitCode() int {
-	if p == nil || !p.exited() {
+	if p == nil || p.end.Kind != core.ProcessExited {
 		return -1
 	}
-	return int(p.end.HowExited().Code)
+	return int(p.end.Code)
 }

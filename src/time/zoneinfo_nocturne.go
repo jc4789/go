@@ -1,33 +1,76 @@
-// Copyright 2009 The Go Authors. All rights reserved.
-// Copyright 2026 Nocturne contributors.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
+// SPDX-FileCopyrightText: Nocturne contributors
+// SPDX-License-Identifier: BSD-3-Clause
 
 package time
 
-import "syscall"
+import "internal/nocturne/core"
 
-// Nocturne keeps no zoneinfo folder of its own; LoadLocation reads
-// $GOROOT/lib/time/zoneinfo.zip or the embedded time/tzdata.
+// Nocturne の時間帯の規則は、IANA の tz database から作った表で、中核のライブラリーが持つ（Nocturne の
+// user/runtime/include/nocturne/core/time.h）。Local は利用者の時間帯で、LoadLocation は tz の名を中核のライブラリーで引く。
+// 時間帯のデータのファイルの置き場は OS に無い。
 var platformZoneSources []string
 
-// initLocal takes the zone named by the setting TZ ("Asia/Tokyo", or a
-// zoneinfo document's complete path); without one, local time is UTC.
+func init() {
+	platformLookup = nocturneLookup
+	platformLocation = func(name string) *Location {
+		z := core.FindTimeZone(name)
+		if z == 0 {
+			return nil
+		}
+		return nocturneLocation(z, name)
+	}
+}
+
 func initLocal() {
-	tz, _ := syscall.Getenv("TZ")
-	if tz != "" && tz[0] == ':' {
-		tz = tz[1:]
+	z := core.UserTimeZone()
+	if z == 0 {
+		localLoc.name = "UTC"
+		return
 	}
-	if tz != "" && tz != "UTC" {
-		sources := platformZoneSources
-		if syscall.PathIsComplete(tz) {
-			sources = []string{""}
+	localLoc = *nocturneLocation(z, "Local")
+}
+
+// nocturneLocation は、中核のライブラリーの時間帯 z の Location。今の時刻までの型の変わり目を表にし、その後の時刻は
+// nocturneLookup が中核のライブラリーに問う。
+func nocturneLocation(z core.TimeZone, name string) *Location {
+	l := &Location{name: name, platform: uintptr(z)}
+	zoneOf := func(sec int64) (uint8, bool) {
+		offset, dst, abbreviation := z.Offset(sec)
+		for i, zn := range l.zone {
+			if zn.name == abbreviation && zn.offset == int(offset) && zn.isDST == dst {
+				return uint8(i), true
+			}
 		}
-		if z, err := loadLocation(tz, sources); err == nil {
-			localLoc = *z
-			localLoc.name = tz
-			return
+		if len(l.zone) > int(^uint8(0)) {
+			return 0, false
+		}
+		l.zone = append(l.zone, zone{name: abbreviation, offset: int(offset), isDST: dst})
+		return uint8(len(l.zone) - 1), true
+	}
+	zoneOf(alpha)
+	now, _, _ := now()
+	for t := z.TransitionAfter(alpha); t != omega; t = z.TransitionAfter(t) {
+		i, ok := zoneOf(t)
+		if !ok {
+			break
+		}
+		l.tx = append(l.tx, zoneTrans{when: t, index: i})
+		if t > now {
+			break
 		}
 	}
-	localLoc.name = "UTC"
+	return l
+}
+
+// nocturneLookup は、表の最後の変わり目 start より後の時刻 sec の型を、中核のライブラリーに問う。
+func nocturneLookup(platform uintptr, start, sec int64) (name string, offset int, estart, eend int64, isDST, ok bool) {
+	z := core.TimeZone(platform)
+	for {
+		next := z.TransitionAfter(start)
+		if next > sec {
+			off, dst, abbreviation := z.Offset(sec)
+			return abbreviation, int(off), start, next, dst, true
+		}
+		start = next
+	}
 }

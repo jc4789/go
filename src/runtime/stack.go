@@ -1,4 +1,5 @@
 // Copyright 2013 The Go Authors. All rights reserved.
+// Copyright 2026 Nocturne contributors.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
@@ -933,6 +934,9 @@ func copystack(gp *g, newsize uintptr) {
 	old := gp.stack
 	if old.lo == 0 {
 		throw("nil stackbase")
+	}
+	if newsize > old.hi-old.lo {
+		gosStackGrow(gp, newsize)
 	}
 	used := old.hi - gp.sched.sp
 	// Add just the difference to gcController.addScannableStack.

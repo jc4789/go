@@ -4500,7 +4500,7 @@ func goexit1() {
 		trace.GoEnd()
 		traceRelease(trace)
 	}
-	mcall(goexit0)
+	mcallexit(goexit0)
 }
 
 // goexit continuation on g0.
@@ -5390,6 +5390,7 @@ func newproc1(fn *funcval, callergp *g, callerpc uintptr, parked bool, waitreaso
 	newg.sched.pc = abi.FuncPCABI0(goexit) + sys.PCQuantum // +PCQuantum so that previous instruction is in same function
 	newg.sched.g = guintptr(unsafe.Pointer(newg))
 	gostartcallfn(&newg.sched, fn)
+	gosStart(newg)
 	newg.parentGoid = callergp.goid
 	newg.gopc = callerpc
 	newg.ancestors = saveAncestors(callergp)

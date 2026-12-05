@@ -1,4 +1,5 @@
 // Copyright 2011 The Go Authors. All rights reserved.
+// Copyright 2026 Nocturne contributors.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
@@ -31,6 +32,10 @@ type Location struct {
 	// https://pubs.opengroup.org/onlinepubs/9699919799/basedefs/V1_chap08.html.
 	// Example string, for America/Los_Angeles: PST8PDT,M3.2.0,M11.1.0
 	extend string
+
+	// platform は、規則をシステムが持つ時間帯（Nocturne の中核のライブラリーの時間帯）。0 でなければ、tx の最後の後の
+	// 時刻は platformLookup が答える。
+	platform uintptr
 
 	// Most lookups will be for the current time.
 	// To avoid the binary search through tx, keep a
@@ -139,6 +144,15 @@ func fixedZone(name string, offset int) *Location {
 	return l
 }
 
+// platformLookup and platformLocation, when set, answer from the time
+// zones the system keeps: platformLookup gives the zone of a time after the
+// last transition of a Location whose platform is set, and
+// platformLocation gives the Location of a zone name, or nil.
+var (
+	platformLookup   func(platform uintptr, start, sec int64) (name string, offset int, estart, eend int64, isDST, ok bool)
+	platformLocation func(name string) *Location
+)
+
 // lookup returns information about the time zone in use at an
 // instant in time expressed as seconds since January 1, 1970 00:00:00 UTC.
 //
@@ -208,6 +222,13 @@ func (l *Location) lookup(sec int64) (name string, offset int, start, end int64,
 	// try the extend string.
 	if lo == len(tx)-1 && l.extend != "" {
 		if ename, eoffset, estart, eend, eisDST, ok := tzset(l.extend, start, sec); ok {
+			return ename, eoffset, estart, eend, eisDST
+		}
+	}
+
+	// After the transitions of a zone the system keeps, ask the system.
+	if lo == len(tx)-1 && l.platform != 0 {
+		if ename, eoffset, estart, eend, eisDST, ok := platformLookup(l.platform, start, sec); ok {
 			return ename, eoffset, estart, eend, eisDST
 		}
 	}
@@ -667,6 +688,11 @@ func LoadLocation(name string) (*Location, error) {
 	}
 	if name == "Local" {
 		return Local, nil
+	}
+	if platformLocation != nil {
+		if z := platformLocation(name); z != nil {
+			return z, nil
+		}
 	}
 	if containsDotDot(name) || name[0] == '/' || name[0] == '\\' {
 		// No valid IANA Time Zone name contains a single dot,
