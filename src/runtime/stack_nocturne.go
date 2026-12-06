@@ -20,8 +20,9 @@ import (
 
 //go:cgo_import_dynamic runtime._n_stack_prepare n_stack_prepare "core" "fn(ptr,ptr,i64,ptr,ptr)->i64"
 //go:cgo_import_dynamic runtime._n_stack_switch n_stack_switch "core" "fn(ptr,ptr)->void"
+//go:cgo_import_dynamic runtime._n_stack_shadow_grow n_stack_shadow_grow "core" "fn(ptr,i64,i64,ptr)->i64"
 
-var _n_stack_prepare, _n_stack_switch uintptr
+var _n_stack_prepare, _n_stack_switch, _n_stack_shadow_grow uintptr
 
 // nstackPoint は struct n_stack_point（core/stack.h）。
 type nstackPoint struct {
@@ -87,14 +88,23 @@ func gosStart(newg *g) {
 
 //go:cgo_nocturne_entry runtime.goexit "f(*void)->void"
 
-// gosStackGrow：シャドウスタックの頁は commit し直せず、中身を大きな予約へ写す口も中核のライブラリーに無い（core/memory.h
-// の n_memory_reserve）ので、シャドウスタックを伸ばせない。そのゴルーチンは、シャドウスタックが覆うより深く進めない。
+// gosStackGrow は、止まっているゴルーチン gp のシャドウスタックを、広がる普通のスタックに合わせて
+// n_stack_shadow_grow で広げ、中身と復元の印（gp.os.point.shadow）を移す。
 func gosStackGrow(gp *g, newsize uintptr) {
-	if nocturneShadowBytes(newsize) <= gp.os.shadowBytes {
+	need := nocturneShadowBytes(newsize)
+	if need <= gp.os.shadowBytes {
 		return
 	}
-	print("runtime: goroutine stack of ", newsize, " bytes exceeds its shadow stack of ", gp.os.shadowBytes, " bytes\n")
-	throw("runtime: core.NLIB cannot grow a shadow stack")
+	base := gp.os.shadow
+	tok := gp.os.point.shadow
+	if r := int64(ncall4(_n_stack_shadow_grow, uint64(uintptr(unsafe.Pointer(&base))), uint64(gp.os.shadowBytes),
+		uint64(need), uint64(uintptr(unsafe.Pointer(&tok))))); r < 0 {
+		print("runtime: cannot grow shadow stack from ", gp.os.shadowBytes, " to ", need, " bytes (result ", -r, ")\n")
+		throw("out of memory")
+	}
+	gp.os.shadow = base
+	gp.os.shadowBytes = need
+	gp.os.point.shadow = tok
 }
 
 // gosRecover は、mcall で止まった gp を、フレーム sp（同じゴルーチンのより外のフレーム）で再開する時に、シャドウスタック
