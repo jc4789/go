@@ -207,6 +207,26 @@ func relayFileToChannel(src core.Handle, startPos int64, tx core.Handle) {
 }
 
 // startProcess は、name のノードから N_COMMAND_START_SCHEMA でプロセスを起動する。
+// pathUnderDir は、完全なパス full が dir またはその下かを ASCII 大文字小文字を区別せずに判定する。
+func pathUnderDir(full, dir string) bool {
+	if len(full) < len(dir) || len(dir) == 0 {
+		return false
+	}
+	for i := 0; i < len(dir); i++ {
+		a, b := full[i], dir[i]
+		if 'A' <= a && a <= 'Z' {
+			a += 'a' - 'A'
+		}
+		if 'A' <= b && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		if a != b {
+			return false
+		}
+	}
+	return len(full) == len(dir) || full[len(dir)] == '\\' || dir[len(dir)-1] == '\\'
+}
+
 // name がファイルなら、その親のノードの、その名前のイメージを入口にする。
 func startProcess(name string, argv []string, attr *ProcAttr) (*Process, error) {
 	var cwdPath string
@@ -420,11 +440,42 @@ func startProcess(name string, argv []string, attr *ProcAttr) (*Process, error) 
 	for _, nh := range syscall.TransferableNodes() {
 		pushHandle(nh)
 	}
-	if volIdx == 0 {
-		if td := TempDir(); td != "" {
-			if th, terr := syscall.Open(td, core.StoreAccessRead|core.StoreAccessWrite|core.AccessCommon, nil); terr == nil {
-				defer th.Close()
-				pushHandle(th)
+	// 自プログラムノード配下の node_temp / node_cache（$WORK や GOCACHE）は、ボリューム根ハンドルが
+	// あっても別プログラム境界からは辿れないため、読み書きハンドルを明示的に子プロセスへ委譲する。
+	if td := TempDir(); td != "" {
+		if th, terr := syscall.Open(td, core.StoreAccessRead|core.StoreAccessWrite|core.AccessCommon, nil); terr == nil {
+			defer th.Close()
+			pushHandle(th)
+		}
+	}
+	if cd, cerr := UserCacheDir(); cerr == nil && cd != "" {
+		if ch, cerr2 := syscall.Open(cd, core.StoreAccessRead|core.StoreAccessWrite|core.AccessCommon, nil); cerr2 == nil {
+			defer ch.Close()
+			pushHandle(ch)
+		}
+	}
+	// 子実行ファイルが自プログラムノード配下にあるか、引数に自プログラムノード配下のパスを含むとき、
+	// 自プログラムノードの読み取り専用複製を子プロセスへ委譲する（書込・起動権限は渡さない）。
+	if selfProg := core.StartupFrame().Program; selfProg != 0 {
+		if selfPath, perr := selfProg.Path(); perr == nil && selfPath != "" {
+			selfPath = syscall.Clean(selfPath)
+			needSelfRead := false
+			if fullProg, ferr := syscall.FullPath(progPath); ferr == nil {
+				needSelfRead = pathUnderDir(fullProg, selfPath)
+			}
+			if !needSelfRead {
+				for _, a := range argv[1:] {
+					if pathUnderDir(syscall.Clean(a), selfPath) {
+						needSelfRead = true
+						break
+					}
+				}
+			}
+			if needSelfRead {
+				if ro, rerr := selfProg.Duplicate(core.StoreAccessRead | core.AccessCommon); rerr == nil {
+					defer ro.Close()
+					pushHandle(ro)
+				}
 			}
 		}
 	}
