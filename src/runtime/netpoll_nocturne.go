@@ -268,6 +268,9 @@ func netpoll(delay int64) (gList, int32) {
 //
 //go:linkname poll_runtime_pollWatch internal/poll.runtime_pollWatch
 func poll_runtime_pollWatch(pd *pollDesc, h int64, read, write uint64) int64 {
+	if netpollInited.Load() == 0 {
+		netpollGenericInit()
+	}
 	for _, w := range [2]struct{ events, key uint64 }{{read, nocturneKeyRead}, {write, nocturneKeyWrite}} {
 		events := w.events
 		if events != 0 {
@@ -288,6 +291,9 @@ func poll_runtime_pollWatch(pd *pollDesc, h int64, read, write uint64) int64 {
 //
 //go:linkname poll_runtime_pollKey internal/poll.runtime_pollKey
 func poll_runtime_pollKey(pd *pollDesc) (int64, uint64) {
+	if netpollInited.Load() == 0 {
+		netpollGenericInit()
+	}
 	return nocturneCQ, uint64(uintptr(unsafe.Pointer(pd))) | nocturneKeyRead
 }
 
@@ -310,6 +316,9 @@ func nocturneRing(pp *p) *pOS {
 //
 //go:linkname poll_runtime_submit internal/nocturne/core.runtimeSubmit
 func poll_runtime_submit(o unsafe.Pointer, code uint64, h int64, args *[4]uint64) (int64, uint64) {
+	if netpollInited.Load() == 0 {
+		netpollGenericInit()
+	}
 	op := (*nocturneOp)(o)
 	op.state.Store(0)
 	sqe := nsqe{op: code, handle: h, key: uint64(uintptr(o)) | nocturneKeyOp, args: *args}
