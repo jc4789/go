@@ -493,9 +493,14 @@ func nocturneFormatInt64(v int64) string {
 // goenvs：起動フレームが N_COMMAND_START_SCHEMA ならコマンド引数と出力チャンネルを取り込む。
 // GUI 起動など別スキーマの時は、起動したノードの表示パスだけを os.Args[0] に置く。
 func goenvs() {
+	envs = make([]string, 0)
 	s := startup()
+	if s == nil {
+		argslice = []string{""}
+		return
+	}
 	argslice = []string{nocturneNodePath(s.program)}
-	if s == nil || s.frame == 0 || s.frameBytes < uint64(unsafe.Sizeof(nframe{})) {
+	if s.frame == 0 || s.frameBytes < uint64(unsafe.Sizeof(nframe{})) {
 		return
 	}
 	frame := unsafe.Pointer(s.frame)
