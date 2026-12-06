@@ -9,7 +9,7 @@ import (
 )
 
 // blake3Sum256 は data の BLAKE3 の 256 bit のハッシュ（BLAKE3 の仕様の hash の方式。出力は根の節の最初の 32 byte）。
-// .NOS の前向きの CFI の識別子（Nocturne の docs/nocturne-native-abi.md の §0）を作るのに使う。
+// NOS の前向きの CFI の識別子（Nocturne の docs/nocturne-native-abi.md の §0）を作るのに使う。
 func blake3Sum256(data []byte) [32]byte {
 	const chunkBytes = 1024
 	var stack [][8]uint32 // 葉から作った、まだ組にしていない部分木の連鎖の値（右端の道）

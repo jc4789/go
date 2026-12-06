@@ -106,7 +106,7 @@ func asmb2(ctxt *Link) {
 	case objabi.Haix:
 		asmbXcoff(ctxt)
 
-	// .NOS
+	// NOS
 	case objabi.Hnocturne:
 		asmbNos(ctxt)
 

@@ -46,7 +46,7 @@ func exeSuffix() string {
 }
 
 // executableSuffix is the suffix of executables for goos: Windows's .exe, and
-// Nocturne's .NOS (the extension of every image: docs/nos.md in Nocturne).
+// Nocturne's NOS (the extension of every image: docs/nos.md in Nocturne).
 func executableSuffix(goos string) string {
 	switch goos {
 	case "windows":

@@ -658,7 +658,7 @@ func nocturneChannelSendSync(ch int64, frame unsafe.Pointer, total uint64, deadl
 			}
 			return wr
 		}
-		if ((uint64(done.info) | uint64(done.result)) & _N_EVENT_CLOSED) != 0 {
+		if uint64(done.result)&_N_EVENT_CLOSED != 0 {
 			return -_N_ERR_CLOSED
 		}
 	}

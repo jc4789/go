@@ -953,7 +953,7 @@ func (b *Builder) LinkAction(s *modload.Loader, mode, depMode BuildMode, p *load
 			// export section, so do like on OS X.
 			_, name = filepath.Split(p.Target)
 		} else if cfg.Goos == "nocturne" && p.Target != "" {
-			// .NOS のイメージの頭はイメージの名前を持ち、リンカーはそれを出力のファイル名の幹から作るので、
+			// イメージの頭はイメージの名前を持ち、リンカーはそれを出力のファイル名の幹から作るので、
 			// インストールする名前と同じにする。
 			name = strings.TrimSuffix(filepath.Base(p.Target), cfg.ExeSuffix)
 		}

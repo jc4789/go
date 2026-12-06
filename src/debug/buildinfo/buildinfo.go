@@ -593,7 +593,7 @@ func (x *plan9objExe) DataReader(addr uint64) (io.ReaderAt, error) {
 	return nil, errors.New("address not mapped")
 }
 
-// nosExe は .NOS のイメージ（Nocturne の common/nos.h）。番地はイメージの中の位置で、ZERO でない領域ではファイルの中の
+// nosExe はイメージ（Nocturne の common/nos.h）。番地はイメージの中の位置で、ZERO でない領域ではファイルの中の
 // 位置と同じ。組みの情報は最初の DATA の領域の頭にある（cmd/link は .go.buildinfo を Segdata の最初に置く）。
 type nosExe struct {
 	r       io.ReaderAt

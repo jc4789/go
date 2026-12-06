@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Nocturne contributors
 // SPDX-License-Identifier: BSD-3-Clause
 
-// Package nos は、Nocturne の実行ファイル形式 .NOS（Nocturne の common/nos.h。規則と理由は docs/nos.md）のうち、
+// Package nos は、Nocturne の実行ファイル形式 NOS（Nocturne の common/nos.h。規則と理由は docs/nos.md）のうち、
 // Go の道具が使う形を持つ。構造体は common/nos.h の同じ名前の struct と同じ並びで、欄は全部 little endian の 64 bit。
 //
 // イメージを書くのは cmd/link（ld/nos.go）である。規則の全部を確かめる読み手は Nocturne の common/nos_read.h だけで、
@@ -231,10 +231,10 @@ const (
 	AttachedBytes     = 32
 )
 
-// ErrNotNOS は、ファイルが .NOS でないこと。
-var ErrNotNOS = errors.New("nos: .NOS のファイルでない")
+// ErrNotNOS は、ファイルが NOS でないこと。
+var ErrNotNOS = errors.New("nos: NOS のファイルでない")
 
-var errBroken = errors.New("nos: .NOS の頭か領域の表が壊れている")
+var errBroken = errors.New("nos: NOS の頭か領域の表が壊れている")
 
 // Regions は、イメージ r（size byte）の領域の表。頭と表の一覧と REGIONS だけを、位置と大きさの溢れと範囲を確かめて読む。
 // ZERO でない領域では、ファイルの中の位置とイメージの中の位置は同じ（docs/nos.md の 3.2）なので、領域の offset はそのまま

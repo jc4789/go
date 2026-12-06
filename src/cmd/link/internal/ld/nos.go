@@ -20,7 +20,7 @@ import (
 	"strings"
 )
 
-// Nocturne のプログラムは .NOS のイメージ（Nocturne の common/nos.h。規則と理由は docs/nos.md）。イメージは番地 0 で
+// Nocturne のプログラムはイメージ（Nocturne の common/nos.h。規則と理由は docs/nos.md）。イメージは番地 0 で
 // リンクし、ファイルの中の位置とイメージの中の位置を同じにする（docs/nos.md の 3.2）：
 //
 //	0                  頭の領域（CONSTANT、共通）：struct nos_head と表の一覧
@@ -79,7 +79,7 @@ type nosImportDecl struct {
 	optional bool
 }
 
-// nos は、リンクの間に .NOS のために集める物。
+// nos は、リンクの間に NOS のために集める物。
 var nosState struct {
 	decls   map[loader.Sym]nosImportDecl
 	entries map[loader.Sym]string // CFI の入口と、その関数の型の N! の符号化
@@ -146,21 +146,21 @@ func (ctxt *Link) donos() {
 		}
 		library, name := ldr.SymDynimplib(s), ldr.SymExtname(s)
 		if library == "" {
-			ldr.Errorf(s, ".NOS：インポート %s にライブラリーの名前が無い", name)
+			ldr.Errorf(s, "NOS：インポート %s にライブラリーの名前が無い", name)
 			continue
 		}
 		if v := ldr.SymDynimpvers(s); v != "" {
-			ldr.Errorf(s, ".NOS：インポート %s の #%s：版で結ぶ形は無い（docs/nos.md の 3.4）", name, v)
+			ldr.Errorf(s, "NOS：インポート %s の #%s：版で結ぶ形は無い（docs/nos.md の 3.4）", name, v)
 			continue
 		}
 		decl, ok := nosState.decls[s]
 		if !ok {
-			ldr.Errorf(s, ".NOS：インポート %s に呼び出しの形の印が無い", name)
+			ldr.Errorf(s, "NOS：インポート %s に呼び出しの形の印が無い", name)
 			continue
 		}
 		shape, err := nosShape(decl.shape)
 		if err != nil {
-			ldr.Errorf(s, ".NOS：インポート %s の形 %q：%v", name, decl.shape, err)
+			ldr.Errorf(s, "NOS：インポート %s の形 %q：%v", name, decl.shape, err)
 			continue
 		}
 		nosState.imports = append(nosState.imports, nosImport{s: s, library: library, name: name, shape: shape,
@@ -196,7 +196,7 @@ func (ctxt *Link) donos() {
 	}
 	for s := range nosState.entries {
 		if ldr.SymType(s) != sym.STEXT {
-			ldr.Errorf(s, ".NOS：CFI の入口 %s が関数でない", ldr.SymName(s))
+			ldr.Errorf(s, "NOS：CFI の入口 %s が関数でない", ldr.SymName(s))
 		}
 	}
 	exitIfErrors()
@@ -657,7 +657,7 @@ func nosAllTables(ctxt *Link, regions []nos.Region, words []uint64, final bool) 
 	tables, _ := nosTables(ctxt, regions, words, final)
 	regions[0].Bytes = uint64(Rnd(int64(nosHeadBytes(len(tables)+nosUnmappedCount())), 8))
 	if regions[0].Bytes > uint64(HEADR) {
-		Exitf(".NOS：表の一覧（%d 項）が頭の領域（%d byte）に入らない", len(tables), HEADR)
+		Exitf("NOS：表の一覧（%d 項）が頭の領域（%d byte）に入らない", len(tables), HEADR)
 	}
 	tables, strs := nosTables(ctxt, regions, words, final)
 	return tables, regions, strs
@@ -689,12 +689,12 @@ func nosAddressWords(ctxt *Link) []uint64 {
 			}
 			sect := ldr.SymSect(s)
 			if sect == nil || (nosState.kinds[sect] != nos.RegionBound && nosState.kinds[sect] != nos.RegionDataBound) {
-				ldr.Errorf(s, ".NOS：%s の番地が、番地を含めない領域にある", ldr.SymName(r.Sym()))
+				ldr.Errorf(s, "NOS：%s の番地が、番地を含めない領域にある", ldr.SymName(r.Sym()))
 				continue
 			}
 			at := uint64(ldr.SymValue(s)) + uint64(r.Off())
 			if r.Siz() != 8 || at%8 != 0 {
-				ldr.Errorf(s, ".NOS：%s の番地（%#x）が 8 に揃った 8 byte の語でない", ldr.SymName(r.Sym()), at)
+				ldr.Errorf(s, "NOS：%s の番地（%#x）が 8 に揃った 8 byte の語でない", ldr.SymName(r.Sym()), at)
 				continue
 			}
 			out = append(out, at)
@@ -714,11 +714,11 @@ func nosAddressWords(ctxt *Link) []uint64 {
 func asmbNos(ctxt *Link) {
 	ldr := ctxt.loader
 	if Segdwarf.Filelen != 0 {
-		Exitf(".NOS のライターは DWARF の区画を書かない")
+		Exitf("NOS のライターは DWARF の区画を書かない")
 	}
 	for _, seg := range []*sym.Segment{&Segtext, &Segrodata, &Segrelrodata, &Segdata} {
 		if seg.Length != 0 && (seg.Fileoff != seg.Vaddr || seg.Vaddr%uint64(*FlagRound) != 0) {
-			Exitf(".NOS：区画（%#x、ファイルの %#x）のファイルの中の位置が番地と違うか、頁に揃っていない", seg.Vaddr, seg.Fileoff)
+			Exitf("NOS：区画（%#x、ファイルの %#x）のファイルの中の位置が番地と違うか、頁に揃っていない", seg.Vaddr, seg.Fileoff)
 		}
 	}
 
@@ -736,7 +736,7 @@ func asmbNos(ctxt *Link) {
 	tables, _, strs := nosAllTables(ctxt, regions, words, true)
 	base := nosState.tables.Vaddr
 	if end := tables[len(tables)-1].offset + uint64(len(tables[len(tables)-1].data)); end > nosState.tables.Length {
-		Exitf(".NOS：表（%d byte）が .nostables（%d byte）に入らない", end, nosState.tables.Length)
+		Exitf("NOS：表（%d byte）が .nostables（%d byte）に入らない", end, nosState.tables.Length)
 	}
 
 	out := ctxt.Out
@@ -756,11 +756,11 @@ func asmbNos(ctxt *Link) {
 		var attached []byte
 		for i, a := range entries {
 			if i > 0 && entries[i-1].name == a.name {
-				Exitf(".NOS：添付の名前 %q が二つある", a.name)
+				Exitf("NOS：添付の名前 %q が二つある", a.name)
 			}
 			content, err := os.ReadFile(a.path)
 			if err != nil {
-				Exitf(".NOS：添付 %s を読めない：%v", a.name, err)
+				Exitf("NOS：添付 %s を読めない：%v", a.name, err)
 			}
 			out.SeekSet(int64(at))
 			out.Write(content)
@@ -788,7 +788,7 @@ func asmbNos(ctxt *Link) {
 	// 前向きの CFI の入口：直前の 8 byte に識別子、入口は ENDBR64（F3 0F 1E FA）。
 	for s, typ := range nosState.entries {
 		if code := ldr.Data(s); len(code) < 4 || [4]byte(code[:4]) != [4]byte{0xF3, 0x0F, 0x1E, 0xFA} {
-			ldr.Errorf(s, ".NOS：CFI の入口 %s が ENDBR64 で始まらない", ldr.SymName(s))
+			ldr.Errorf(s, "NOS：CFI の入口 %s が ENDBR64 で始まらない", ldr.SymName(s))
 			continue
 		}
 		out.SeekSet(ldr.SymValue(s) - 8)

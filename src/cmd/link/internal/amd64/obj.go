@@ -119,7 +119,7 @@ func archinit(ctxt *ld.Link) {
 			*ld.FlagTextAddr = ld.Rnd(1<<22, *ld.FlagRound) + int64(ld.HEADR)
 		}
 
-	case objabi.Hnocturne: /* .NOS（ld/nos.go） */
+	case objabi.Hnocturne: /* NOS（ld/nos.go） */
 		// x86-64 の基の頁は 4 KiB（AMD64 APM 第 2 巻 5.1）。頭の領域が最初の頁で、コードは次の頁から。イメージは番地 0 で
 		// リンクし、ファイルの中の位置と番地を同じにする。
 		*ld.FlagRound = 4096
