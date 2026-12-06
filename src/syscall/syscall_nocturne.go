@@ -89,35 +89,109 @@ func IsAbs(path string) bool {
 	return v > 0 && v < len(path) && path[v] == '\\'
 }
 
-// node は、プロセスが持つノードのハンドルと、その表示の完全なパス。
+// node は、プロセスが持つノードのハンドルと、その表示の完全なパスおよび権利。
 type node struct {
-	path string
-	h    core.Handle
+	path   string
+	h      core.Handle
+	access uint64
 }
 
 var (
 	nodesOnce sync.Once
 	nodes     []node
 
+	cmdStartOK  bool
+	cmdCwd      core.Handle
+	cmdCwdPath  string
+	cmdVolume   core.Handle
+	cmdOut      core.Handle
+	cmdIn       core.Handle
+	cmdCtrl     core.Handle
+	transferSet []core.Handle
+
 	wdLock sync.RWMutex
 	wd     string
 )
 
-// heldNodes は、起動のフレームで受け取ったノードのハンドル：program、system、起動した者が渡したハンドルのうちノードの物。
+// heldNodes は、起動のフレームで受け取ったノードのハンドル：N_COMMAND_START_SCHEMA の cwd/volume、
+// program、system、および起動した者が渡したハンドルのうちノードの物を登録して返す。
 func heldNodes() []node {
 	nodesOnce.Do(func() {
 		s := core.StartupFrame()
-		for _, h := range append([]core.Handle{s.Program, s.System}, s.Handles()...) {
+		if cs, ok := core.StartupCommand(); ok {
+			cmdStartOK = true
+			cmdCwd = cs.Cwd
+			cmdVolume = cs.Volume
+			cmdOut = cs.Out
+			cmdIn = cs.In
+			cmdCtrl = cs.Ctrl
+			if cs.CwdPath != "" && IsAbs(cs.CwdPath) {
+				cmdCwdPath = Clean(cs.CwdPath)
+			}
+		}
+
+		seen := make(map[core.Handle]bool)
+		addNode := func(h core.Handle, fallbackPath string, extraTransfer bool) {
+			if h == 0 || seen[h] {
+				return
+			}
+			seen[h] = true
 			info, f, err := h.Info()
 			if err != nil || f.Text(info.Type) == core.TypeFile {
-				continue
+				return
 			}
-			if p, err := h.Path(); err == nil && p != "" {
-				nodes = append(nodes, node{p, h})
+			p, err := h.Path()
+			if (err != nil || p == "") && fallbackPath != "" {
+				p = fallbackPath
+			}
+			if p != "" {
+				p = Clean(p)
+				nodes = append(nodes, node{path: p, h: h, access: info.Access})
+			}
+			if extraTransfer && (info.Access&core.AccessTransfer) != 0 {
+				transferSet = append(transferSet, h)
+			}
+		}
+
+		// 起動フレーム由来のノードをすべて登録（cwd / volume / program / system / その他添付）
+		addNode(cmdCwd, cmdCwdPath, true)
+		addNode(cmdVolume, "", true)
+		addNode(s.Program, "", false)
+		addNode(s.System, "", false)
+		for _, h := range s.Handles() {
+			addNode(h, "", true)
+		}
+
+		if cmdCwdPath == "" && cmdCwd != 0 {
+			if p, err := cmdCwd.Path(); err == nil && p != "" {
+				cmdCwdPath = Clean(p)
+			}
+		}
+		if cmdCwdPath == "" && cmdVolume != 0 {
+			if p, err := cmdVolume.Path(); err == nil && p != "" {
+				cmdCwdPath = Clean(p)
 			}
 		}
 	})
 	return nodes
+}
+
+// CommandHandles は N_COMMAND_START_SCHEMA で受け取った in / out / ctrl チャンネルを返す。
+func CommandHandles() (in, out, ctrl core.Handle, ok bool) {
+	heldNodes()
+	return cmdIn, cmdOut, cmdCtrl, cmdStartOK
+}
+
+// CommandVolume は N_COMMAND_START_SCHEMA で受け取ったボリューム根ノードのハンドルを返す。
+func CommandVolume() core.Handle {
+	heldNodes()
+	return cmdVolume
+}
+
+// TransferableNodes は子プロセスへ引き継げる所持ノード（s.Program / s.System 以外）の一覧を返す。
+func TransferableNodes() []core.Handle {
+	heldNodes()
+	return transferSet
 }
 
 // Clean は、完全なパスの "." と ".." と続いた区切りを字の上で解く。根より上の ".." は根に留まる。
@@ -208,18 +282,68 @@ func under(full, dir string) bool {
 }
 
 // Open は、パスの物を権利 access で、開く時の引数 params（nil でよい）で開く。
+// 複数の所持ノードが一致する時は、要求する権利をすべて持つ最も深いノードを優先し、権利不足（ErrDenied）なら
+// 別の親ノードでも試す。
 func Open(path string, access uint64, params core.Frame) (core.Handle, error) {
-	base, rel, err := Resolve(path)
+	full, err := FullPath(path)
 	if err != nil {
 		return 0, err
 	}
-	if rel == "" {
-		if params != nil {
-			return 0, EEXIST
-		}
-		return base.Duplicate(access)
+	ns := heldNodes()
+	type cand struct {
+		idx     int
+		pathLen int
+		hasAll  bool
 	}
-	return base.Open(rel, access, params)
+	var cands [16]cand
+	list := cands[:0]
+	for i, n := range ns {
+		if under(full, n.path) {
+			list = append(list, cand{
+				idx:     i,
+				pathLen: len(n.path),
+				hasAll:  (n.access & access) == access,
+			})
+		}
+	}
+	if len(list) == 0 {
+		return 0, ENOENT
+	}
+	// hasAll=true を優先し、同じなら最も深い（長い）パスを優先する単純挿入整列。
+	for i := 1; i < len(list); i++ {
+		cur := list[i]
+		j := i - 1
+		for j >= 0 && ((cur.hasAll && !list[j].hasAll) || (cur.hasAll == list[j].hasAll && cur.pathLen > list[j].pathLen)) {
+			list[j+1] = list[j]
+			j--
+		}
+		list[j+1] = cur
+	}
+	var lastErr error = ENOENT
+	for _, c := range list {
+		n := ns[c.idx]
+		rel := full[len(n.path):]
+		for len(rel) > 0 && rel[0] == '\\' {
+			rel = rel[1:]
+		}
+		var h core.Handle
+		if rel == "" {
+			if params != nil {
+				return 0, EEXIST
+			}
+			h, err = n.h.Duplicate(access)
+		} else {
+			h, err = n.h.Open(rel, access, params)
+		}
+		if err == nil {
+			return h, nil
+		}
+		lastErr = err
+		if err != core.ErrDenied {
+			return 0, err
+		}
+	}
+	return 0, lastErr
 }
 
 // OpenParent は、パスの親のノードを権利 access で開き、最後の名前を返す。
@@ -265,13 +389,17 @@ func Mkdir(path string, mode uint32) error {
 	return h.Close()
 }
 
-// Getwd は今のフォルダー。始めは、起動したノードのパス。
+// Getwd は今のフォルダー。始めは N_COMMAND_START_SCHEMA の cwd_path / cwd（無ければ起動したノードのパス）。
 func Getwd() (string, error) {
 	wdLock.RLock()
 	dir := wd
 	wdLock.RUnlock()
 	if dir != "" {
 		return dir, nil
+	}
+	heldNodes()
+	if cmdCwdPath != "" {
+		return cmdCwdPath, nil
 	}
 	p, err := core.StartupFrame().Program.Path()
 	if err != nil {
@@ -280,7 +408,7 @@ func Getwd() (string, error) {
 	if p == "" {
 		return "", ENOENT
 	}
-	return p, nil
+	return Clean(p), nil
 }
 
 // Chdir は、プロセスの今のフォルダーを、プロセスが持つノードの下のノード path にする。

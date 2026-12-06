@@ -25,8 +25,11 @@ func (f *File) Stat() (FileInfo, error) {
 	if f == nil {
 		return nil, ErrInvalid
 	}
-	if f.null {
-		return &fileStat{name: DevNull, mode: ModeDevice | ModeCharDevice | 0o666}, nil
+	switch f.kind {
+	case fileNull, fileLog:
+		return &fileStat{name: f.name, mode: ModeDevice | ModeCharDevice | 0o666}, nil
+	case fileChannel:
+		return &fileStat{name: f.name, mode: ModeNamedPipe | 0o666}, nil
 	}
 	fs, err := statHandle(core.Handle(f.pfd.Sysfd), filepathlite.Base(f.name))
 	if err != nil {

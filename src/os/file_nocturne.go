@@ -8,6 +8,7 @@ import (
 	"internal/poll"
 	"io"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -22,6 +23,15 @@ func fixLongPath(path string) string {
 	return path
 }
 
+const (
+	fileStore   uint8 = 0 // ストアのファイルまたはノード
+	fileNull    uint8 = 1 // DevNull または入力チャンネル無し
+	fileLog     uint8 = 2 // 出力チャンネルが無い GUI 起動時の n_log フォールバック
+	fileChannel uint8 = 3 // コマンド入出力または os.Pipe のチャンネル
+
+	commandTextChunkBytes = 16384
+)
+
 // file は *File の中身。間接にするのは、os の使い手がこれを書き換えて、後片付けが別のハンドルを閉じないため。
 type file struct {
 	pfd        poll.FD
@@ -29,13 +39,21 @@ type file struct {
 	dirinfo    atomic.Pointer[dirInfo] // ノードの子を読んでいる間だけある
 	appendMode bool                    // 書き込みを終わりに足す
 	sync       bool                    // 書き込みごとに媒体を待つ
-	null       bool                    // DevNull：読みはすぐ終わり、書き込みは捨てる
+	kind       uint8                   // fileStore / fileNull / fileLog / fileChannel
+	chFlags    uint64                  // N_COMMAND_TEXT_* 送信フラグ
+	chNoClose  bool                    // 複製できない共有ハンドルを閉じない
+	chIsPipe   bool                    // os.Pipe() が作ったチャンネル端
+	chIsCmdOut bool                    // 親から渡されたコマンド出力チャンネル
+	chClosed   atomic.Bool             // chNoClose 用の閉鎖状態
+	chMu       sync.Mutex              // チャンネル読み取りの残余バッファ保護
+	chBuf      []byte
+	chOff      int
 	cleanup    runtime.Cleanup
 }
 
 // fd は、開いたファイルのハンドル。
 func (f *File) fd() uintptr {
-	if f == nil || f.null {
+	if f == nil || f.kind == fileNull || f.kind == fileLog {
 		return ^uintptr(0)
 	}
 	return uintptr(f.pfd.Sysfd)
@@ -50,11 +68,68 @@ func newFileFromNewFile(fd uintptr, name string) *File {
 }
 
 func newFile(h core.Handle, name string) *File {
-	f := &File{&file{name: name}}
+	f := &File{&file{name: name, kind: fileStore}}
 	f.pfd.ZeroReadIsEOF = true
 	f.pfd.Init(int64(h), true, 0, 0)
 	f.cleanup = runtime.AddCleanup(f, func(file *file) { file.close() }, f.file)
 	return f
+}
+
+func newNullFile(name string) *File {
+	return &File{&file{name: name, kind: fileNull}}
+}
+
+func newLogFile(name string) *File {
+	return &File{&file{name: name, kind: fileLog}}
+}
+
+func newChannelFile(h core.Handle, name string, textFlags uint64, canRead, canWrite, isPipe, isCmdOut, noClose bool) (*File, error) {
+	var rEv, wEv uint64
+	if canRead {
+		rEv = core.ChannelReceivable
+	}
+	if canWrite {
+		wEv = core.ChannelSendable
+	}
+	f := &File{&file{
+		name:       name,
+		kind:       fileChannel,
+		chFlags:    textFlags,
+		chNoClose:  noClose,
+		chIsPipe:   isPipe,
+		chIsCmdOut: isCmdOut,
+	}}
+	if err := f.pfd.Init(int64(h), false, rEv, wEv); err != nil {
+		return nil, err
+	}
+	if !noClose {
+		f.cleanup = runtime.AddCleanup(f, func(file *file) { file.close() }, f.file)
+	}
+	return f, nil
+}
+
+func writeLogLines(b []byte) {
+	for len(b) > 0 {
+		end := len(b)
+		for i, c := range b {
+			if c == '\n' {
+				end = i
+				break
+			}
+		}
+		line := b[:end]
+		if len(line) > 0 && line[len(line)-1] == '\r' {
+			line = line[:len(line)-1]
+		}
+		if len(line) > 0 {
+			_ = core.Log(string(line))
+		}
+		if end < len(b) {
+			b = b[end+1:]
+		} else {
+			break
+		}
+	}
 }
 
 func epipecheck(file *File, e error) {}
@@ -85,7 +160,7 @@ func openAccess(flag int) uint64 {
 // openFileNolog は OpenFile の Nocturne の実装。
 func openFileNolog(name string, flag int, perm FileMode) (*File, error) {
 	if name == DevNull {
-		return &File{&file{name: name, null: true}}, nil
+		return newNullFile(name), nil
 	}
 	var params core.Frame
 	if flag&O_CREATE != 0 {
@@ -131,7 +206,13 @@ func (file *file) close() error {
 	if file == nil {
 		return syscall.EINVAL
 	}
-	if file.null {
+	if file.kind == fileNull || file.kind == fileLog {
+		return nil
+	}
+	if file.chNoClose {
+		if !file.chClosed.CompareAndSwap(false, true) {
+			return &PathError{Op: "close", Path: file.name, Err: ErrClosed}
+		}
 		return nil
 	}
 	if info := file.dirinfo.Swap(nil); info != nil {
@@ -150,8 +231,57 @@ func (file *file) close() error {
 
 // read は、今の位置から len(b) byte まで読む。
 func (f *File) read(b []byte) (n int, err error) {
-	if f.null {
+	switch f.kind {
+	case fileNull, fileLog:
 		return 0, io.EOF
+	case fileChannel:
+		if f.chNoClose && f.chClosed.Load() {
+			return 0, ErrClosed
+		}
+		if len(b) == 0 {
+			return 0, nil
+		}
+		f.chMu.Lock()
+		defer f.chMu.Unlock()
+		if f.chOff < len(f.chBuf) {
+			n = copy(b, f.chBuf[f.chOff:])
+			f.chOff += n
+			if f.chOff >= len(f.chBuf) {
+				f.chBuf = nil
+				f.chOff = 0
+			}
+			return n, nil
+		}
+		h := core.Handle(f.pfd.Sysfd)
+		for {
+			var fr core.Frame
+			_, rerr := f.pfd.ReadReady(func() (int, error) {
+				var e error
+				fr, e = h.ReceiveFrame()
+				if e != nil {
+					return 0, e
+				}
+				return 1, nil
+			})
+			runtime.KeepAlive(f)
+			if rerr == core.ErrClosed {
+				return 0, io.EOF
+			}
+			if rerr != nil {
+				return 0, rerr
+			}
+			data, _, isDone := core.DecodeCommandFrame(fr)
+			fr.CloseHandles()
+			if isDone || len(data) == 0 {
+				continue
+			}
+			n = copy(b, data)
+			if n < len(data) {
+				f.chBuf = data[n:]
+				f.chOff = 0
+			}
+			return n, nil
+		}
 	}
 	n, err = f.pfd.Read(b)
 	runtime.KeepAlive(f)
@@ -160,8 +290,11 @@ func (f *File) read(b []byte) (n int, err error) {
 
 // pread は、位置 off から len(b) byte まで読む。終わりは、数 0 と誤り nil。
 func (f *File) pread(b []byte, off int64) (n int, err error) {
-	if f.null {
+	switch f.kind {
+	case fileNull, fileLog:
 		return 0, nil
+	case fileChannel:
+		return 0, syscall.ESPIPE
 	}
 	n, err = f.pfd.Pread(b, off)
 	runtime.KeepAlive(f)
@@ -173,8 +306,45 @@ func (f *File) pread(b []byte, off int64) (n int, err error) {
 
 // write は、今の位置（追記なら終わり）に b を書く。
 func (f *File) write(b []byte) (n int, err error) {
-	if f.null {
+	switch f.kind {
+	case fileNull:
 		return len(b), nil
+	case fileLog:
+		writeLogLines(b)
+		return len(b), nil
+	case fileChannel:
+		if f.chNoClose && f.chClosed.Load() {
+			return 0, ErrClosed
+		}
+		if len(b) == 0 {
+			return 0, nil
+		}
+		h := core.Handle(f.pfd.Sysfd)
+		total := 0
+		for len(b) > 0 {
+			chunk := b
+			if len(chunk) > commandTextChunkBytes {
+				chunk = chunk[:commandTextChunkBytes]
+			}
+			frame := core.BuildCommandText(f.chFlags, chunk)
+			_, werr := f.pfd.WriteReady(func() (int, error) {
+				e := h.Send(frame)
+				if e == core.ErrNoMemory {
+					return 0, core.ErrNotReady
+				}
+				if e != nil {
+					return 0, e
+				}
+				return len(chunk), nil
+			})
+			runtime.KeepAlive(f)
+			if werr != nil {
+				return total, werr
+			}
+			total += len(chunk)
+			b = b[len(chunk):]
+		}
+		return total, nil
 	}
 	n, err = f.pfd.Write(b)
 	if err == nil && f.sync {
@@ -186,8 +356,11 @@ func (f *File) write(b []byte) (n int, err error) {
 
 // pwrite は、位置 off に b を書く。
 func (f *File) pwrite(b []byte, off int64) (n int, err error) {
-	if f.null {
+	switch f.kind {
+	case fileNull:
 		return len(b), nil
+	case fileLog, fileChannel:
+		return 0, syscall.ESPIPE
 	}
 	n, err = f.pfd.Pwrite(b, off)
 	if err == nil && f.sync {
@@ -199,8 +372,11 @@ func (f *File) pwrite(b []byte, off int64) (n int, err error) {
 
 // seek は、次の Read と Write の位置を変える。
 func (f *File) seek(offset int64, whence int) (ret int64, err error) {
-	if f.null {
+	switch f.kind {
+	case fileNull:
 		return 0, nil
+	case fileLog, fileChannel:
+		return 0, syscall.ESPIPE
 	}
 	if info := f.dirinfo.Swap(nil); info != nil {
 		// 次にノードとして読む時は、子の一覧を初めから読む。
@@ -227,8 +403,11 @@ func (f *File) Truncate(size int64) error {
 	if size < 0 {
 		return &PathError{Op: "truncate", Path: f.name, Err: syscall.EINVAL}
 	}
-	if f.null {
+	if f.kind == fileNull {
 		return nil
+	}
+	if f.kind != fileStore {
+		return &PathError{Op: "truncate", Path: f.name, Err: syscall.EINVAL}
 	}
 	if _, _, err := f.pfd.Submit(core.StoreSetSize, [4]uint64{uint64(size)}, nil); err != nil {
 		return f.wrapErr("truncate", err)
@@ -241,7 +420,7 @@ func (f *File) Sync() error {
 	if err := f.checkValid("sync"); err != nil {
 		return err
 	}
-	if f.null {
+	if f.kind != fileStore {
 		return nil
 	}
 	if err := f.commit(); err != nil {
@@ -369,9 +548,25 @@ func Chtimes(name string, atime time.Time, mtime time.Time) error {
 	return nil
 }
 
-// Pipe：バイト列のパイプは Nocturne に無い。プロセスの間のデータはチャンネルのメッセージで渡す。
+// Pipe は、Nocturne のネイティブチャンネル対（n_channel_create）を N_COMMAND_TEXT_SCHEMA で結ぶ一対の File を返す。
 func Pipe() (r *File, w *File, err error) {
-	return nil, nil, NewSyscallError("pipe", syscall.ENOTSUP)
+	a, b, err := core.CreateChannel(core.StartupFrame().Job)
+	if err != nil {
+		return nil, nil, NewSyscallError("pipe", err)
+	}
+	r, err = newChannelFile(a, "|0", 0, true, false, true, false, false)
+	if err != nil {
+		a.Close()
+		b.Close()
+		return nil, nil, NewSyscallError("pipe", err)
+	}
+	w, err = newChannelFile(b, "|1", core.CommandTextNoNewline, false, true, true, false, false)
+	if err != nil {
+		r.Close()
+		b.Close()
+		return nil, nil, NewSyscallError("pipe", err)
+	}
+	return r, w, nil
 }
 
 // Link、Symlink、readlink：Nocturne のノードの木はリンクを持たない。
@@ -403,8 +598,11 @@ func (f *File) Chown(uid, gid int) error {
 	return &PathError{Op: "chown", Path: f.name, Err: syscall.ENOTSUP}
 }
 
-// tempDir は、プログラムのノードの下の一時の型のノード。
+// tempDir は、TMPDIR がプロセス内で設定されていればそれを優先し、無ければプログラムのノードの下の一時の型のノードを返す。
 func tempDir() string {
+	if dir := Getenv("TMPDIR"); dir != "" {
+		return dir
+	}
 	dir, err := programNode("node_temp")
 	if err != nil {
 		return ""

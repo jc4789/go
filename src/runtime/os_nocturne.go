@@ -48,6 +48,8 @@ import (
 //go:cgo_import_dynamic runtime._n_frame_handles n_frame_handles "core" "fn(ptr)->ptr"
 //go:cgo_import_dynamic runtime._n_frame_slice_fits n_frame_slice_fits "core" "fn(ptr,aggdata<16.8>,i64)->bool"
 //go:cgo_import_dynamic runtime._n_frame_text n_frame_text "core" "fn(ptr,aggdata<16.8>)->aggdata<16.8>"
+//go:cgo_import_dynamic runtime._n_channel_send n_channel_send "core" "fn(i64,ptr,i64)->i64"
+//go:cgo_import_dynamic runtime._n_log n_log "core" "fn(aggdata<16.8>)->i64"
 
 var (
 	_n_process_startup,
@@ -80,7 +82,9 @@ var (
 	_n_frame_payload,
 	_n_frame_handles,
 	_n_frame_slice_fits,
-	_n_frame_text uintptr
+	_n_frame_text,
+	_n_channel_send,
+	_n_log uintptr
 )
 
 // 中核のライブラリーの値（core/*.h）。
@@ -94,12 +98,25 @@ const (
 
 	_N_THREAD_YIELD = 2
 
+	_N_ERR_NO_MEMORY   = 4
 	_N_ERR_NOT_READY   = 9
+	_N_ERR_CLOSED      = 10
 	_N_ERR_TOO_LARGE   = 13
 	_N_ERR_IO          = 15
 	_N_ERR_UNSUPPORTED = 16
 
+	_N_CHANNEL_SENDABLE = 1 << 1
+
 	_N_STORE_APPEND = 12
+
+	_N_COMMAND_ARG_TEXT   = 1
+	_N_COMMAND_ARG_NUMBER = 2
+	_N_COMMAND_ARG_FILE   = 3
+	_N_COMMAND_ARG_NODE   = 4
+	_N_COMMAND_ARG_FLAG   = 5
+
+	_N_COMMAND_TEXT_ERROR      = 1 << 0
+	_N_COMMAND_TEXT_NO_NEWLINE = 1 << 4
 )
 
 // nframe は struct n_frame（core/frame.h）。
@@ -388,10 +405,133 @@ func osinit() {
 // N_STORE_PATH_SCHEMA と struct n_store_path（core/store.h）。
 var nocturneStorePathSchema = nschema{0x539408a6a632be02, 0xab4c7deba2ca7aa4}
 
-// goenvs：OS は引数の文字列の並びも環境の変数も持たない（core/process.h）。os.Args は、起動したノードの表示の完全な
-// パスだけで、環境はプロセスの中だけの物（syscall の Setenv が書く）。
+// 公開コマンド ABI のスキーマと構造体（core/command.h）。
+var (
+	nocturneCommandStartSchema = nschema{0x5a7e3c91d42b8103, 0x9c41f20e67a83d51}
+	nocturneCommandTextSchema  = nschema{0x6b8f4da2e53c9214, 0xad52031f78b94e62}
+	nocturneCommandDoneSchema  = nschema{0xd2f6b4195ca3098b, 0x14c97a86ef20b5d9}
+)
+
+type ncommandArg struct {
+	kind   uint64
+	name   nframeSlice
+	text   nframeSlice
+	number int64
+	handle uint64
+	flags  uint64
+}
+
+type ncommandStart struct {
+	flags   uint64
+	args    nframeSlice
+	cwd     uint64
+	cwdPath nframeSlice
+	out     uint64
+	in      uint64
+	ctrl    uint64
+	volume  uint64
+}
+
+type ncommandText struct {
+	flags uint64
+	text  nframeSlice
+}
+
+type ncommandDone struct {
+	status int64
+	flags  uint64
+}
+
+const (
+	_ = uint(unsafe.Sizeof(ncommandArg{}) - 64)
+	_ = uint(64 - unsafe.Sizeof(ncommandArg{}))
+	_ = uint(unsafe.Sizeof(ncommandStart{}) - 80)
+	_ = uint(80 - unsafe.Sizeof(ncommandStart{}))
+	_ = uint(unsafe.Sizeof(ncommandText{}) - 24)
+	_ = uint(24 - unsafe.Sizeof(ncommandText{}))
+	_ = uint(unsafe.Sizeof(ncommandDone{}) - 16)
+	_ = uint(16 - unsafe.Sizeof(ncommandDone{}))
+)
+
+var (
+	nocturneCmdOut   int64
+	nocturneDoneSent uint32
+)
+
+func nocturneAttached(s *nstartup, index uint64) int64 {
+	if s == nil || index == 0 || index > s.handleCount || s.handles == 0 {
+		return 0
+	}
+	return *(*int64)(unsafe.Add(unsafe.Pointer(s.handles), uintptr(index-1)*unsafe.Sizeof(int64(0))))
+}
+
+func nocturneFormatInt64(v int64) string {
+	var buf [24]byte
+	neg := v < 0
+	var u uint64
+	if neg {
+		u = uint64(-(v + 1)) + 1
+	} else {
+		u = uint64(v)
+	}
+	i := len(buf)
+	for {
+		i--
+		buf[i] = byte('0' + u%10)
+		u /= 10
+		if u == 0 {
+			break
+		}
+	}
+	if neg {
+		i--
+		buf[i] = '-'
+	}
+	return string(buf[i:])
+}
+
+// goenvs：起動フレームが N_COMMAND_START_SCHEMA ならコマンド引数と出力チャンネルを取り込む。
+// GUI 起動など別スキーマの時は、起動したノードの表示パスだけを os.Args[0] に置く。
 func goenvs() {
-	argslice = []string{nocturneNodePath(startup().program)}
+	s := startup()
+	argslice = []string{nocturneNodePath(s.program)}
+	if s == nil || s.frame == 0 || s.frameBytes < uint64(unsafe.Sizeof(nframe{})) {
+		return
+	}
+	frame := unsafe.Pointer(s.frame)
+	payload := nframeOpen(frame, uintptr(s.frameBytes), nocturneCommandStartSchema)
+	if payload == nil || (*nframe)(frame).payloadBytes < uint64(unsafe.Sizeof(ncommandStart{})) {
+		return
+	}
+	cs := (*ncommandStart)(payload)
+	nocturneCmdOut = nocturneAttached(s, cs.out)
+	if cs.args.count == 0 {
+		return
+	}
+	argSize := unsafe.Sizeof(ncommandArg{})
+	if uint8(ncall4(_n_frame_slice_fits, uint64(s.frame), cs.args.at, cs.args.count, uint64(argSize))) == 0 {
+		return
+	}
+	for i := uint64(0); i < cs.args.count; i++ {
+		raw := (*ncommandArg)(unsafe.Add(frame, uintptr(cs.args.at)+uintptr(i)*argSize))
+		var arg string
+		switch {
+		case raw.text.count > 0:
+			arg = nframeText(frame, raw.text)
+		case raw.kind == _N_COMMAND_ARG_FLAG && raw.name.count > 0:
+			name := nframeText(frame, raw.name)
+			if len(name) == 1 {
+				arg = "-" + name
+			} else {
+				arg = "--" + name
+			}
+		case raw.kind == _N_COMMAND_ARG_NUMBER:
+			arg = nocturneFormatInt64(raw.number)
+		default:
+			arg = ""
+		}
+		argslice = append(argslice, arg)
+	}
 }
 
 // nocturneNodePath は、ノード h の表示の完全なパス（問い "path"）。
@@ -409,6 +549,18 @@ func nocturneNodePath(h int64) string {
 
 //go:nosplit
 func exit(code int32) {
+	if nocturneCmdOut != 0 && atomic.Cas(&nocturneDoneSent, 0, 1) {
+		systemstack(func() {
+			for !atomic.Cas(&nocturneOutBuf.lock, 0, 1) {
+				osyield()
+			}
+			nocturneDoneBuf.head = nframeHead(nocturneCommandDoneSchema, uint64(unsafe.Sizeof(ncommandDone{})), 0)
+			nocturneDoneBuf.body = ncommandDone{status: int64(code), flags: 0}
+			nocturneChannelSendSync(nocturneCmdOut, unsafe.Pointer(&nocturneDoneBuf.head),
+				uint64(unsafe.Sizeof(nocturneDoneBuf)), nocturneAfter(50*1e6))
+			atomic.Store(&nocturneOutBuf.lock, 0)
+		})
+	}
 	ncall1(_n_process_exit, uint64(int64(code)))
 	for {
 	}
@@ -444,12 +596,147 @@ var nocturneCrash struct {
 	ringMap uintptr // *nring。書き込みの障壁の要らない死にかけの道で書くので番地で持つ
 }
 
+// nocturneOutBuf は、runtime の出力（fd 1/2）をヒープ確保なしで N_COMMAND_TEXT_SCHEMA 送信するための作業領域。
+var nocturneOutBuf struct {
+	lock uint32
+	head nframe
+	body ncommandText
+	data [4096]byte
+}
+
+var nocturneDoneBuf struct {
+	head nframe
+	body ncommandDone
+}
+
+// nocturneChannelSendSync は、スレッドスタック上で ch へフレームを送る。上限の時は期限 deadline まで空きを待つ。
+func nocturneChannelSendSync(ch int64, frame unsafe.Pointer, total uint64, deadline uint64) int64 {
+	for {
+		r := int64(ncall3(_n_channel_send, uint64(ch), uint64(uintptr(frame)), total))
+		if r != -_N_ERR_NO_MEMORY {
+			return r
+		}
+		if deadline != _N_CLOCK_NEVER && uint64(nanotime1()) >= deadline {
+			return r
+		}
+		var create struct {
+			head nframe
+			body struct{ entries, concurrency uint64 }
+		}
+		create.head = nframeHead(nocturneCompletionQueueCreateSchema, uint64(unsafe.Sizeof(create.body)), 0)
+		create.body = struct{ entries, concurrency uint64 }{4, 0}
+		frames := struct {
+			params      unsafe.Pointer
+			paramsBytes uint64
+			answer      unsafe.Pointer
+			answerBytes uint64
+		}{unsafe.Pointer(&create), uint64(unsafe.Sizeof(create)), nil, 0}
+		p, l := ntext("completion_queue")
+		var cq int64
+		if int64(ncall5(_n_object_create, p, l, uint64(startup().job), uint64(uintptr(unsafe.Pointer(&frames))),
+			uint64(uintptr(unsafe.Pointer(&cq))))) < 0 {
+			usleep(1000)
+			continue
+		}
+		ncall4(_n_handle_watch, uint64(ch), _N_CHANNEL_SENDABLE|_N_EVENT_CLOSED, uint64(cq), 1)
+		r = int64(ncall3(_n_channel_send, uint64(ch), uint64(uintptr(frame)), total))
+		if r != -_N_ERR_NO_MEMORY {
+			ncall1(_n_handle_close, uint64(cq))
+			return r
+		}
+		var done ncompletion
+		wr := int64(ncall5(_n_cq_wait, uint64(cq), uint64(uintptr(unsafe.Pointer(&done))), 1, 1, deadline))
+		ncall1(_n_handle_close, uint64(cq))
+		if wr <= 0 {
+			if wr == 0 {
+				return -_N_ERR_NO_MEMORY
+			}
+			return wr
+		}
+		if ((uint64(done.info) | uint64(done.result)) & _N_EVENT_CLOSED) != 0 {
+			return -_N_ERR_CLOSED
+		}
+	}
+}
+
+// nocturneWriteCommandOut は、fd 1/2 の出力を N_COMMAND_TEXT_SCHEMA で送る。出力チャンネルが無ければ n_log へ送る。
+func nocturneWriteCommandOut(fd uintptr, p unsafe.Pointer, n int32) int32 {
+	if n <= 0 {
+		return 0
+	}
+	if nocturneCmdOut == 0 {
+		src := unsafe.Slice((*byte)(p), n)
+		for len(src) > 0 {
+			end := len(src)
+			for i := 0; i < len(src); i++ {
+				if src[i] == '\n' {
+					end = i
+					break
+				}
+			}
+			line := src[:end]
+			if len(line) > 0 && line[len(line)-1] == '\r' {
+				line = line[:len(line)-1]
+			}
+			if len(line) > 0 {
+				ncall2(_n_log, uint64(uintptr(unsafe.Pointer(&line[0]))), uint64(len(line)))
+			}
+			if end < len(src) {
+				src = src[end+1:]
+			} else {
+				break
+			}
+		}
+		return n
+	}
+	flags := uint64(_N_COMMAND_TEXT_NO_NEWLINE)
+	if fd == 2 {
+		flags |= _N_COMMAND_TEXT_ERROR
+	}
+	for !atomic.Cas(&nocturneOutBuf.lock, 0, 1) {
+		osyield()
+	}
+	defer atomic.Store(&nocturneOutBuf.lock, 0)
+	dataAt := uint64(unsafe.Offsetof(nocturneOutBuf.data) - unsafe.Offsetof(nocturneOutBuf.head))
+	bodySize := uint64(unsafe.Sizeof(ncommandText{}))
+	headSize := uint64(unsafe.Sizeof(nframe{}))
+	rem := int(n)
+	off := uintptr(0)
+	for rem > 0 {
+		chunk := min(rem, len(nocturneOutBuf.data))
+		padded := (uint64(chunk) + 7) &^ 7
+		memmove(unsafe.Pointer(&nocturneOutBuf.data[0]), add(p, off), uintptr(chunk))
+		if int(padded) > chunk {
+			memclrNoHeapPointers(unsafe.Pointer(&nocturneOutBuf.data[chunk]), uintptr(int(padded)-chunk))
+		}
+		payloadBytes := bodySize + padded
+		nocturneOutBuf.head = nframeHead(nocturneCommandTextSchema, payloadBytes, 0)
+		nocturneOutBuf.body = ncommandText{flags: flags, text: nframeSlice{at: dataAt, count: uint64(chunk)}}
+		r := nocturneChannelSendSync(nocturneCmdOut, unsafe.Pointer(&nocturneOutBuf.head), headSize+payloadBytes, _N_CLOCK_NEVER)
+		if r < 0 {
+			if off > 0 {
+				return int32(off)
+			}
+			return int32(r)
+		}
+		off += uintptr(chunk)
+		rem -= chunk
+	}
+	return n
+}
+
 //go:nosplit
 func write1(fd uintptr, p unsafe.Pointer, n int32) int32 {
-	if fd <= 2 {
+	if fd == 0 {
 		return -_N_ERR_UNSUPPORTED
 	}
 	var r int32
+	if fd == 1 || fd == 2 {
+		systemstack(func() {
+			r = nocturneWriteCommandOut(fd, p, n)
+		})
+		return r
+	}
 	systemstack(func() {
 		for !atomic.Cas(&nocturneCrash.lock, 0, 1) {
 			osyield()

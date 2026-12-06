@@ -307,6 +307,15 @@ func (f Frame) Handles() []Handle {
 	return unsafe.Slice(p, h.HandleCount)
 }
 
+// CloseHandles は、受け取った NFrame に添付されたハンドルをすべて閉じる（n_frame_close）。
+func (f Frame) CloseHandles() {
+	if len(f) == 0 {
+		return
+	}
+	RawCall(_n_frame_close, f.at(), uint64(len(f))*8)
+	runtime.KeepAlive(f)
+}
+
 // Builder は、引数の NFrame を組む：頭の後ろに固定の中身の構造体、その後ろに字の並び、最後に添付。
 type Builder struct {
 	schema Schema
@@ -327,13 +336,26 @@ func (b *Builder) Payload() unsafe.Pointer {
 
 // Append は、data を中身の後ろに 8 byte に揃えて足し、その位置を返す。
 func (b *Builder) Append(data string) Slice {
+	if len(data) == 0 {
+		return Slice{}
+	}
 	at := uint64(len(b.words)) * 8
 	w := make([]uint64, (len(data)+7)/8)
-	if len(w) > 0 {
-		copy(unsafe.Slice((*byte)(unsafe.Pointer(&w[0])), len(data)), data)
-	}
+	copy(unsafe.Slice((*byte)(unsafe.Pointer(&w[0])), len(data)), data)
 	b.words = append(b.words, w...)
 	return Slice{at, uint64(len(data))}
+}
+
+// AppendBytes は、data（要素数 count）を中身の後ろに 8 byte に揃えて足し、その位置を返す。
+func (b *Builder) AppendBytes(data []byte, count uint64) Slice {
+	if len(data) == 0 || count == 0 {
+		return Slice{}
+	}
+	at := uint64(len(b.words)) * 8
+	w := make([]uint64, (len(data)+7)/8)
+	copy(unsafe.Slice((*byte)(unsafe.Pointer(&w[0])), len(data)), data)
+	b.words = append(b.words, w...)
+	return Slice{at, count}
 }
 
 // Finish は、添付 handles を足して頭を書いた NFrame。
@@ -385,6 +407,14 @@ func (s *Startup) Handles() []Handle {
 	return unsafe.Slice(s.handles, s.handleCount)
 }
 
+// Frame は、起動した者が渡した NFrame（無ければ nil）。
+func (s *Startup) Frame() Frame {
+	if s.frame == nil || s.frameBytes < uint64(unsafe.Sizeof(Head{})) {
+		return nil
+	}
+	return unsafe.Slice((*uint64)(s.frame), s.frameBytes/8)
+}
+
 // Launch は struct n_launch。
 type Launch struct {
 	bytes        uint64
@@ -429,9 +459,10 @@ const (
 )
 
 var (
-	ProcessEndSchema  = Schema{0xcadb86a2c8e89f51, 0xe71b81dd9d16646c}
-	ProcessInfoSchema = Schema{0x674532c0ad7ee396, 0xf846f2ca00c603ba}
-	UsageSchema       = Schema{0x91f2361e5ea13bf4, 0xfa5abe8788a54e86}
+	ProcessEndSchema    = Schema{0xcadb86a2c8e89f51, 0xe71b81dd9d16646c}
+	ProcessInfoSchema   = Schema{0x674532c0ad7ee396, 0xf846f2ca00c603ba}
+	ProcessImagesSchema = Schema{0x61d6512f90fa16b0, 0xa57bab7175f0845a}
+	UsageSchema         = Schema{0x91f2361e5ea13bf4, 0xfa5abe8788a54e86}
 )
 
 // 終わり方（enum n_process_end_kind）。
@@ -461,9 +492,24 @@ type ProcessInfo struct {
 	VolumeID, NodeID uint64
 }
 
+// ProcessImage は struct n_process_image（core/process.h）。
+type ProcessImage struct {
+	Base, Span       uint64
+	VolumeID, NodeID uint64
+	ResidentPages    uint64
+}
+
 // ProcessUsage は struct n_process_usage の、標準ライブラリーが読む欄。
 type ProcessUsage struct {
 	CPUNs, Threads, PrivatePages, SharedPages uint64
+}
+
+// Log は、プロセスのログ（n_log）をシステムログへ書く。
+func Log(text string) error {
+	p, n := Str(text)
+	_, err := Result(Call(_n_log, p, n))
+	runtime.KeepAlive(text)
+	return err
 }
 
 // ---- 乱数、パス、時間帯 ----

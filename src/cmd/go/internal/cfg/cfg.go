@@ -362,7 +362,7 @@ func EnvFile() (string, bool, error) {
 	if dir == "" {
 		return "", false, fmt.Errorf("missing user-config dir")
 	}
-	return filepath.Join(dir, "go/env"), false, nil
+	return filepath.Join(dir, "go", "env"), false, nil
 }
 
 func initEnvCache() {
@@ -595,11 +595,16 @@ func findGOROOT(env string) string {
 			// cmd/go may be installed in GOROOT/bin or GOROOT/bin/GOOS_GOARCH,
 			// depending on whether it was cross-compiled with a different
 			// GOHOSTOS (see https://go.dev/issue/62119). Try both.
-			if dir := filepath.Join(exe, "../.."); isGOROOT(dir) {
+			if dir := filepath.Join(exe, "..", ".."); isGOROOT(dir) {
 				return canonical(dir)
 			}
-			if dir := filepath.Join(exe, "../../.."); isGOROOT(dir) {
+			if dir := filepath.Join(exe, "..", "..", ".."); isGOROOT(dir) {
 				return canonical(dir)
+			}
+			if runtime.GOOS == "nocturne" {
+				if dir := filepath.Join(exe, ".."); isGOROOT(dir) {
+					return canonical(dir)
+				}
 			}
 
 			// Depending on what was passed on the command line, it is possible
@@ -609,14 +614,17 @@ func findGOROOT(env string) string {
 			// Try to find that GOROOT by resolving the symlinks.
 			exe, err = filepath.EvalSymlinks(exe)
 			if err == nil {
-				if dir := filepath.Join(exe, "../.."); isGOROOT(dir) {
+				if dir := filepath.Join(exe, "..", ".."); isGOROOT(dir) {
 					return canonical(dir)
 				}
-				if dir := filepath.Join(exe, "../../.."); isGOROOT(dir) {
+				if dir := filepath.Join(exe, "..", "..", ".."); isGOROOT(dir) {
 					return canonical(dir)
 				}
 			}
 		}
+	}
+	if runtime.GOOS == "nocturne" && isGOROOT(`C:\Programs\Go`) {
+		return `C:\Programs\Go`
 	}
 	return def
 }
@@ -658,6 +666,18 @@ func gopathDir(rel string) string {
 func gopath(ctxt build.Context) string {
 	if len(ctxt.GOPATH) > 0 {
 		return ctxt.GOPATH
+	}
+	if runtime.GOOS == "nocturne" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			def := filepath.Join(home, "go")
+			if filepath.Clean(def) == filepath.Clean(runtime.GOROOT()) {
+				GoPathError = "cannot set GOROOT as GOPATH"
+				return ""
+			}
+			return def
+		}
+		GoPathError = "user home dir is not available"
+		return ""
 	}
 	env := "HOME"
 	if runtime.GOOS == "windows" {

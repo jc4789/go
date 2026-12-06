@@ -290,6 +290,16 @@ var Default Context = defaultContext()
 
 // Keep consistent with cmd/go/internal/cfg.defaultGOPATH.
 func defaultGOPATH() string {
+	if runtime.GOOS == "nocturne" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			def := filepath.Join(home, "go")
+			if filepath.Clean(def) == filepath.Clean(runtime.GOROOT()) {
+				return ""
+			}
+			return def
+		}
+		return ""
+	}
 	env := "HOME"
 	if runtime.GOOS == "windows" {
 		env = "USERPROFILE"

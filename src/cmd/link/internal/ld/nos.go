@@ -748,8 +748,8 @@ func asmbNos(ctxt *Link) {
 			Bytes: uint64(len(t.data)), EntryBytes: t.entryBytes})
 	}
 
-	// マップしない物（ATTACHED）は、中身を持つ領域の後ろに置く。
-	at := uint64(Rnd(int64(contentEnd), 8))
+	// マップしない物（ATTACHED）は、中身を持つ領域と OutBuf の既存 mmap 領域の後ろに置く（境界跨ぎによる負の heapPos を防ぐ）。
+	at := uint64(Rnd(int64(max(contentEnd, uint64(len(out.buf)))), 8))
 	if len(flagNosAttach) != 0 {
 		entries := slices.Clone(flagNosAttach)
 		slices.SortFunc(entries, func(a, b nosAttached) int { return strings.Compare(a.name, b.name) })
