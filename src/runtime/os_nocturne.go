@@ -158,7 +158,7 @@ type mOS struct {
 
 // プログラムの入口（rt0_nocturne_amd64.s）。
 //
-//go:cgo_nocturne_entry _rt0_amd64_nocturne "f(*c:t(15:n_startup_frame))->long"
+//go:cgo_nocturne_entry _rt0_amd64_nocturne "f(*c:t(15:n_startup_frame))->i64"
 
 // nocturneStartup は起動のフレームの番地（中核のライブラリーの記憶で、プロセスの終わりまで有る）。
 var nocturneStartup uintptr
@@ -330,7 +330,7 @@ func getCPUCount() int32 {
 // void (void *context, n_handle thread) として、mp を AX、自分のハンドルを DX に受けて呼ばれる。
 func tstart_nocturne()
 
-//go:cgo_nocturne_entry runtime.tstart_nocturne "f(*void,long)->void"
+//go:cgo_nocturne_entry runtime.tstart_nocturne "f(*void,i64)->void"
 
 // newosproc は、中核のライブラリーにスレッドを作らせる。スタックとスレッドごとのデータ（g の場所）は中核のライブラリーが
 // 作り（mStackIsSystemAllocated）、スレッドは tstart_nocturne(mp, thread) から始まる。mstart が戻ると tstart_nocturne は
