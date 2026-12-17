@@ -1,5 +1,6 @@
-// SPDX-FileCopyrightText: Nocturne contributors
-// SPDX-License-Identifier: BSD-3-Clause
+// Copyright 2026 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
 
 // Package core は、標準ライブラリーが Nocturne の OS のライブラリー（core.NLIB、net.NLIB）を呼ぶ口である。宣言の元は
 // Nocturne の user/runtime/include/nocturne/core/*.h と user/lib/net/include/nocturne/net.h で、ここには標準ライブラリーが

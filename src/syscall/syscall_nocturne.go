@@ -1,5 +1,6 @@
-// SPDX-FileCopyrightText: Nocturne contributors
-// SPDX-License-Identifier: BSD-3-Clause
+// Copyright 2026 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
 
 // Nocturne の syscall。資源は型付きのハンドルで、プロセスが持つのは、起動のフレームのハンドルと、起動した者が渡した
 // ハンドルだけである（Nocturne の docs/nocturne-native-abi.md の §1、§3、§5）。パスの文字列で物を開く口は OS に無いので、

@@ -1,5 +1,6 @@
-// SPDX-FileCopyrightText: Nocturne contributors
-// SPDX-License-Identifier: BSD-3-Clause
+// Copyright 2026 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
 
 // Package nos は、Nocturne の実行ファイル形式 NOS（Nocturne の common/nos.h。規則と理由は docs/nos.md）のうち、
 // Go の道具が使う形を持つ。構造体は common/nos.h の同じ名前の struct と同じ並びで、欄は全部 little endian の 64 bit。
