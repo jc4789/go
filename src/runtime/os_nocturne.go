@@ -47,6 +47,7 @@ import (
 //go:cgo_import_dynamic runtime._n_frame_fits n_frame_fits "core" "fn(ptr,i64)->bool"
 //go:cgo_import_dynamic runtime._n_frame_payload n_frame_payload "core" "fn(ptr)->ptr"
 //go:cgo_import_dynamic runtime._n_frame_handles n_frame_handles "core" "fn(ptr)->ptr"
+//go:cgo_import_dynamic runtime._n_frame_slice_fits n_frame_slice_fits "core" "fn(ptr,aggdata<16.8>,i64)->bool"
 //go:cgo_import_dynamic runtime._n_frame_text n_frame_text "core" "fn(ptr,aggdata<16.8>)->aggdata<16.8>"
 //go:cgo_import_dynamic runtime._n_channel_send n_channel_send "core" "fn(i64,ptr,i64)->i64"
 //go:cgo_import_dynamic runtime._n_log n_log "core" "fn(aggdata<16.8>)->i64"
@@ -81,6 +82,7 @@ var (
 	_n_frame_fits,
 	_n_frame_payload,
 	_n_frame_handles,
+	_n_frame_slice_fits,
 	_n_frame_text,
 	_n_channel_send,
 	_n_log uintptr
@@ -203,10 +205,12 @@ func nframeOpen(buf unsafe.Pointer, bytes uintptr, schema nschema) unsafe.Pointe
 	return unsafe.Pointer(uintptr(ncall1(_n_frame_payload, uint64(uintptr(buf)))))
 }
 
+// nframeSlice は struct n_frame_slice。
 type nframeSlice struct{ at, count uint64 }
 
 // nframeText は、確かめた NFrame の中の字の並び s（収まらなければ空）。
 func nframeText(frame unsafe.Pointer, s nframeSlice) string {
+	if uint8(ncall4(_n_frame_slice_fits, uint64(uintptr(frame)), s.at, s.count, 1)) == 0 {
 		return ""
 	}
 	c := ncall{fn: _n_frame_text}
@@ -511,6 +515,7 @@ func goenvs() {
 		return
 	}
 	argSize := unsafe.Sizeof(ncommandArg{})
+	if uint8(ncall4(_n_frame_slice_fits, uint64(s.frame), cs.args.at, cs.args.count, uint64(argSize))) == 0 {
 		return
 	}
 	for i := uint64(0); i < cs.args.count; i++ {

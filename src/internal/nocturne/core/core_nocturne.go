@@ -220,6 +220,7 @@ type Head struct {
 	Magic, HeaderBytes, SchemaLo, SchemaHi, PayloadBytes, HandleCount, CRC32C uint64
 }
 
+// Slice は struct n_frame_slice：頭からの位置と要素の数。
 type Slice struct{ At, Count uint64 }
 
 // Frames は struct n_frames。
@@ -281,6 +282,7 @@ func (f Frame) Records(size uintptr) (unsafe.Pointer, int) {
 
 // SliceFits は、s の要素（一つ element byte）が中身に収まるか。
 func (f Frame) SliceFits(s Slice, element uintptr) bool {
+	return uint8(RawCall(_n_frame_slice_fits, f.at(), s.At, s.Count, uint64(element))[0]) != 0
 }
 
 // Text は、中身の字の並び s（収まらなければ空）。
