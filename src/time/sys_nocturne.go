@@ -51,8 +51,7 @@ func readAt(fd uintptr, buf []byte, off int64) (int, error) {
 	if len(buf) == 0 {
 		return 0, nil
 	}
-	addr, bytes := core.Bytes(buf)
-	n, _, err := core.Submit(core.Handle(fd), core.StoreRead, [4]uint64{uint64(off), addr, bytes, 0}, buf)
+	n, err := new(core.Operation).Read(core.Handle(fd), off, buf)
 	return int(n), err
 }
 

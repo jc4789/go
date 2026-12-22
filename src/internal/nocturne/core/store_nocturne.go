@@ -150,15 +150,30 @@ type StoreChild struct {
 	Created, Modified int64
 }
 
-// runtimeSubmit は、ハンドル h の型の非同期の操作 code を args で P の io_ring に出し、完了を待って、その result と info を
-// 返す（runtime/netpoll_nocturne.go）。o は、完了まで有り、動かない Operation。
-//
-//go:linkname runtimeSubmit
-func runtimeSubmit(o unsafe.Pointer, code uint64, h int64, args *[4]uint64) (int64, uint64)
+// StoreListArgs は struct n_store_list、StoreTransferArgs は struct n_store_read と struct n_store_write、StoreAppendArgs は
+// struct n_store_append。
+type StoreListArgs struct {
+	After         Text
+	Buffer, Bytes uint64
+}
 
-// Operation は、出した提出の完了を待つ所。頭は runtime の nocturneOp と同じ形で、runtime が完了の結果を書く。buf は、
-// カーネルが完了まで読み書きする記憶を持ち、それをヒープの物にする（待つ間にゴルーチンのスタックが動いても、カーネルの
-// 書く先が動かない）。Operation 自身もヒープに置く。
+type StoreTransferArgs struct {
+	Offset, Buffer, Bytes uint64
+}
+
+type StoreAppendArgs struct {
+	Data, Bytes uint64
+}
+
+// runtimeStart は、ハンドル h の型の操作 code を引数の構造体 args（bytes byte）で始め、終わるまで待って、その result と info を
+// 返す（runtime/netpoll_nocturne.go）。o は、終わるまで有り、動かない Operation。
+//
+//go:linkname runtimeStart
+func runtimeStart(o unsafe.Pointer, code uint64, h int64, args unsafe.Pointer, bytes uintptr) (int64, uint64)
+
+// Operation は、始めた操作の終わりを待つ所。頭は runtime の nocturneOp と同じ形で、runtime が終わりの結果を書く。buf は、
+// 終わるまで読み書きされる記憶を持ち、それをヒープの物にする（待つ間にゴルーチンのスタックが動いても、書かれる先が動か
+// ない）。Operation 自身もヒープに置く。
 type Operation struct {
 	state  uintptr
 	result int64
@@ -166,10 +181,11 @@ type Operation struct {
 	buf    []byte
 }
 
-// Submit は、ハンドル h の型の io_ring の操作 code を args で出し、完了を待つ。buf は、args が指す記憶。
-func (o *Operation) Submit(h Handle, code uint64, args [4]uint64, buf []byte) (int64, uint64, error) {
+// Call は、ハンドル h の型の操作 code を引数の構造体 args（bytes byte。無ければ nil と 0）で行い、終わるまで待つ。buf は、args が
+// 指す記憶。
+func (o *Operation) Call(h Handle, code uint64, args unsafe.Pointer, bytes uintptr, buf []byte) (int64, uint64, error) {
 	o.buf = buf
-	r, info := runtimeSubmit(unsafe.Pointer(o), code, int64(h), &args)
+	r, info := runtimeStart(unsafe.Pointer(o), code, int64(h), args, bytes)
 	o.buf = nil
 	if r < 0 {
 		return 0, info, Error(-r)
@@ -177,7 +193,36 @@ func (o *Operation) Submit(h Handle, code uint64, args [4]uint64, buf []byte) (i
 	return r, info, nil
 }
 
-// Submit は、新しい Operation で操作を出し、完了を待つ。
-func Submit(h Handle, code uint64, args [4]uint64, buf []byte) (int64, uint64, error) {
-	return new(Operation).Submit(h, code, args, buf)
+// Read は、ファイル h の off から p へ読み、読んだ数を返す（終わりでは 0）。
+func (o *Operation) Read(h Handle, off int64, p []byte) (int64, error) {
+	addr, n := Bytes(p)
+	args := StoreTransferArgs{uint64(off), addr, n}
+	r, _, err := o.Call(h, StoreRead, unsafe.Pointer(&args), unsafe.Sizeof(args), p)
+	return r, err
+}
+
+// Write は、ファイル h の off へ p の全部を書き、書いた数を返す。
+func (o *Operation) Write(h Handle, off int64, p []byte) (int, error) {
+	done := 0
+	for done < len(p) {
+		addr, n := Bytes(p[done:])
+		args := StoreTransferArgs{uint64(off) + uint64(done), addr, n}
+		r, _, err := o.Call(h, StoreWrite, unsafe.Pointer(&args), unsafe.Sizeof(args), p)
+		if err != nil {
+			return done, err
+		}
+		if r == 0 {
+			return done, Error(ErrIO)
+		}
+		done += int(r)
+	}
+	return done, nil
+}
+
+// Append は、ファイル h の終わりに p を足し、足した位置を返す。
+func (o *Operation) Append(h Handle, p []byte) (int64, error) {
+	addr, n := Bytes(p)
+	args := StoreAppendArgs{addr, n}
+	r, _, err := o.Call(h, StoreAppend, unsafe.Pointer(&args), unsafe.Sizeof(args), p)
+	return r, err
 }

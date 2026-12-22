@@ -24,6 +24,8 @@ import (
 //go:cgo_import_dynamic runtime._n_handle_close n_handle_close "core" "fn(i64)->i64"
 //go:cgo_import_dynamic runtime._n_handle_query n_handle_query "core" "fn(i64,aggdata<16.8>,ptr,i64)->i64"
 //go:cgo_import_dynamic runtime._n_handle_call n_handle_call "core" "fn(i64,i64,ptr,i64)->i64"
+//go:cgo_import_dynamic runtime._n_handle_call_wait n_handle_call_wait "core" "fn(i64,i64,ptr,i64,ptr)->i64"
+//go:cgo_import_dynamic runtime._n_handle_call_start n_handle_call_start "core" "fn(i64,i64,ptr,i64,i64,i64)->i64"
 //go:cgo_import_dynamic runtime._n_handle_watch n_handle_watch "core" "fn(i64,i64,i64,i64)->i64"
 //go:cgo_import_dynamic runtime._n_object_create n_object_create "core" "fn(aggdata<16.8>,i64,ptr,ptr)->i64"
 //go:cgo_import_dynamic runtime._n_wait_on_address n_wait_on_address "core" "fn(ptr,i64,i64)->i64"
@@ -38,15 +40,13 @@ import (
 //go:cgo_import_dynamic runtime._n_memory_protect n_memory_protect "core" "fn(i64,ptr,i64,i64)->i64"
 //go:cgo_import_dynamic runtime._n_memory_release n_memory_release "core" "fn(i64,ptr,i64)->i64"
 //go:cgo_import_dynamic runtime._n_memory_page_bytes n_memory_page_bytes "core" "fn()->i64"
-//go:cgo_import_dynamic runtime._n_section_map n_section_map "core" "fn(i64,i64,i64,i64,i64,ptr)->i64"
 //go:cgo_import_dynamic runtime._n_random n_random "core" "fn(ptr,i64)->i64"
+//go:cgo_import_dynamic runtime._n_cq_create n_cq_create "core" "fn(i64,i64,ptr)->i64"
 //go:cgo_import_dynamic runtime._n_cq_wait n_cq_wait "core" "fn(i64,ptr,i64,i64,i64)->i64"
-//go:cgo_import_dynamic runtime._n_io_enter n_io_enter "core" "fn(i64,i64,i64,i64)->i64"
 //go:cgo_import_dynamic runtime._n_frame_head n_frame_head "core" "fn(aggdata<16.8>,i64,i64)->aggdata<56.8>"
 //go:cgo_import_dynamic runtime._n_frame_is n_frame_is "core" "fn(ptr,aggdata<16.8>)->bool"
 //go:cgo_import_dynamic runtime._n_frame_fits n_frame_fits "core" "fn(ptr,i64)->bool"
 //go:cgo_import_dynamic runtime._n_frame_payload n_frame_payload "core" "fn(ptr)->ptr"
-//go:cgo_import_dynamic runtime._n_frame_handles n_frame_handles "core" "fn(ptr)->ptr"
 //go:cgo_import_dynamic runtime._n_frame_slice_fits n_frame_slice_fits "core" "fn(ptr,aggdata<16.8>,i64)->bool"
 //go:cgo_import_dynamic runtime._n_frame_text n_frame_text "core" "fn(ptr,aggdata<16.8>)->aggdata<16.8>"
 //go:cgo_import_dynamic runtime._n_channel_send n_channel_send "core" "fn(i64,ptr,i64)->i64"
@@ -59,6 +59,8 @@ var (
 	_n_handle_close,
 	_n_handle_query,
 	_n_handle_call,
+	_n_handle_call_wait,
+	_n_handle_call_start,
 	_n_handle_watch,
 	_n_object_create,
 	_n_wait_on_address,
@@ -73,15 +75,13 @@ var (
 	_n_memory_protect,
 	_n_memory_release,
 	_n_memory_page_bytes,
-	_n_section_map,
 	_n_random,
+	_n_cq_create,
 	_n_cq_wait,
-	_n_io_enter,
 	_n_frame_head,
 	_n_frame_is,
 	_n_frame_fits,
 	_n_frame_payload,
-	_n_frame_handles,
 	_n_frame_slice_fits,
 	_n_frame_text,
 	_n_channel_send,
@@ -591,16 +591,8 @@ func crash() {
 //
 // OS は番号で指す流れ（標準の入出力）とパスで開く口を持たないので、runtime の read と open は「無い」と答え、write は
 // 標準の流れの番号（0〜2）に「無い」と答える。ほかの fd は、debug.SetCrashOutput が渡したファイルのハンドルで、
-// クラッシュの出力をその終わりに足す（N_STORE_APPEND）。死にかけのスレッドからも書けるよう、gopark を使わず、自分の
-// io_ring と completion_queue で完了を待つ。
-
-// nocturneCrash は、クラッシュの出力の io_ring と、その完了の待ち行列。初めて書く時に作る。
-var nocturneCrash struct {
-	lock    uint32 // 書き手を一人にする
-	ring    int64
-	cq      int64
-	ringMap uintptr // *nring。書き込みの障壁の要らない死にかけの道で書くので番地で持つ
-}
+// クラッシュの出力をその終わりに足す（N_STORE_APPEND）。死にかけのスレッドからも書けるよう、gopark を使わず、スレッドが
+// 終わりを待つ呼び出しで行う。
 
 // nocturneOutBuf は、runtime の出力（fd 1/2）をヒープ確保なしで N_COMMAND_TEXT_SCHEMA 送信するための作業領域。
 var nocturneOutBuf struct {
@@ -625,22 +617,8 @@ func nocturneChannelSendSync(ch int64, frame unsafe.Pointer, total uint64, deadl
 		if deadline != _N_CLOCK_NEVER && uint64(nanotime1()) >= deadline {
 			return r
 		}
-		var create struct {
-			head nframe
-			body struct{ entries, concurrency uint64 }
-		}
-		create.head = nframeHead(nocturneCompletionQueueCreateSchema, uint64(unsafe.Sizeof(create.body)), 0)
-		create.body = struct{ entries, concurrency uint64 }{4, 0}
-		frames := struct {
-			params      unsafe.Pointer
-			paramsBytes uint64
-			answer      unsafe.Pointer
-			answerBytes uint64
-		}{unsafe.Pointer(&create), uint64(unsafe.Sizeof(create)), nil, 0}
-		p, l := ntext("completion_queue")
-		var cq int64
-		if int64(ncall5(_n_object_create, p, l, uint64(startup().job), uint64(uintptr(unsafe.Pointer(&frames))),
-			uint64(uintptr(unsafe.Pointer(&cq))))) < 0 {
+		cq := nocturneNewCQ()
+		if cq < 0 {
 			usleep(1000)
 			continue
 		}
@@ -744,41 +722,16 @@ func write1(fd uintptr, p unsafe.Pointer, n int32) int32 {
 		return r
 	}
 	systemstack(func() {
-		for !atomic.Cas(&nocturneCrash.lock, 0, 1) {
-			osyield()
-		}
 		r = nocturneAppend(int64(fd), p, n)
-		atomic.Store(&nocturneCrash.lock, 0)
 	})
 	return r
 }
 
-// nocturneAppend は、ファイル h の終わりに p の n byte を足し、完了を待つ。スレッドのスタックの上で呼ぶ。
+// nocturneAppend は、ファイル h の終わりに p の n byte を足し、終わりを待つ。スレッドのスタックの上で呼ぶ。
 func nocturneAppend(h int64, p unsafe.Pointer, n int32) int32 {
-	c := &nocturneCrash
-	if c.ring == 0 {
-		cq := struct{ entries, concurrency uint64 }{1, 0}
-		var section int64
-		c.cq = nocturneCreate("completion_queue", nocturneCompletionQueueCreateSchema, unsafe.Pointer(&cq),
-			unsafe.Sizeof(cq), 0, &section)
-		ncall1(_n_handle_close, uint64(section))
-		ring := struct{ entries, cq uint64 }{1, 1}
-		c.ring = nocturneCreate("io_ring", nocturneIORingCreateSchema, unsafe.Pointer(&ring), unsafe.Sizeof(ring),
-			c.cq, &section)
-		c.ringMap = uintptr(unsafe.Pointer(nocturneMapRing(section)))
-	}
-	r := (*nring)(unsafe.Pointer(c.ringMap))
-	produced := r.word(r.produced)
-	at := atomic.Load64(produced)
-	*(*nsqe)(add(unsafe.Pointer(r), uintptr(r.entries)+uintptr(at&(r.capacity-1))*unsafe.Sizeof(nsqe{}))) =
-		nsqe{op: _N_STORE_APPEND, handle: h, args: [4]uint64{uint64(uintptr(p)), uint64(n)}}
-	atomic.Store64(produced, at+1)
-	if int64(ncall4(_n_io_enter, uint64(c.ring), 1, 1, _N_CLOCK_NEVER)) < 0 {
-		return -_N_ERR_IO
-	}
-	var done ncompletion
-	if int64(ncall5(_n_cq_wait, uint64(c.cq), uint64(uintptr(unsafe.Pointer(&done))), 1, 1, _N_CLOCK_NEVER)) < 1 ||
-		done.result < 0 {
+	args := struct{ data, bytes uint64 }{uint64(uintptr(p)), uint64(n)}
+	if int64(ncall5(_n_handle_call_wait, uint64(h), _N_STORE_APPEND, uint64(uintptr(unsafe.Pointer(&args))),
+		uint64(unsafe.Sizeof(args)), 0)) < 0 {
 		return -_N_ERR_IO
 	}
 	return n

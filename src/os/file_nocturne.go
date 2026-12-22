@@ -179,7 +179,7 @@ func openFileNolog(name string, flag int, perm FileMode) (*File, error) {
 	f.pfd.Append = flag&O_APPEND != 0
 	f.sync = flag&O_SYNC != 0
 	if flag&O_TRUNC != 0 && flag&syscall.O_ACCMODE != O_RDONLY {
-		if _, _, err := f.pfd.Submit(core.StoreSetSize, [4]uint64{0}, nil); err != nil {
+		if err := f.setSize(0); err != nil {
 			f.Close()
 			return nil, &PathError{Op: "open", Path: name, Err: err}
 		}
@@ -392,7 +392,12 @@ func (f *File) seek(offset int64, whence int) (ret int64, err error) {
 }
 
 func (f *File) commit() error {
-	_, _, err := f.pfd.Submit(core.StoreCommit, [4]uint64{}, nil)
+	_, _, err := f.pfd.Call(core.StoreCommit, nil, 0, nil)
+	return err
+}
+
+func (f *File) setSize(size uint64) error {
+	_, _, err := f.pfd.Call(core.StoreSetSize, unsafe.Pointer(&size), unsafe.Sizeof(size), nil)
 	return err
 }
 
@@ -410,7 +415,7 @@ func (f *File) Truncate(size int64) error {
 	if f.kind != fileStore {
 		return &PathError{Op: "truncate", Path: f.name, Err: syscall.EINVAL}
 	}
-	if _, _, err := f.pfd.Submit(core.StoreSetSize, [4]uint64{uint64(size)}, nil); err != nil {
+	if err := f.setSize(uint64(size)); err != nil {
 		return f.wrapErr("truncate", err)
 	}
 	return nil

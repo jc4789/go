@@ -10,12 +10,13 @@ import (
 	"io"
 	"sync"
 	"syscall"
+	"unsafe"
 )
 
 // FD は、Nocturne のハンドルの使い手を並べる。読み書きは二つの形のどちらかで行う（Nocturne の
 // docs/nocturne-native-abi.md の §3、§6）。
 //
-//   - ストアのファイルとノード（isFile）：位置を指定した io_ring の提出で、完了を待つ（runtime_submit）。共有の位置は
+//   - ストアのファイルとノード（isFile）：位置を指定した操作を始め、終わるまでゴルーチンが待つ（core.Operation）。共有の位置は
 //     OS に無いので、Read、Write、Seek の位置はこの FD が持つ。
 //   - そのほかの型（socket、チャンネル）：待たない型の操作を試し、ErrNotReady なら、受けられる（readEvents）か送れる
 //     （writeEvents）の出来事を netpoll で待つ。期限はこの待ちに効く。
@@ -114,27 +115,14 @@ func (fd *FD) Close() error {
 	return err
 }
 
-// submit は、ファイルの操作 code を args で出し、完了を待つ。buf はカーネルが完了まで使う記憶。
-func (fd *FD) submit(o *core.Operation, code uint64, args [4]uint64, buf []byte) (int64, uint64, error) {
-	return o.Submit(core.Handle(fd.Sysfd), code, args, buf)
-}
-
-// Submit は、ファイルとノードの型の io_ring の操作 code を args で出し、完了の result と info を返す。buf は、args が指す
-// 記憶（カーネルが完了まで読み書きする）。
-func (fd *FD) Submit(code uint64, args [4]uint64, buf []byte) (int64, uint64, error) {
+// Call は、ファイルとノードの型の操作 code を引数の構造体 args（bytes byte。無ければ nil と 0）で行い、終わりの result と info を
+// 返す。buf は、args が指す記憶（終わるまで読み書きされる）。
+func (fd *FD) Call(code uint64, args unsafe.Pointer, bytes uintptr, buf []byte) (int64, uint64, error) {
 	if err := fd.incref(); err != nil {
 		return 0, 0, err
 	}
 	defer fd.decref()
-	return fd.submit(new(core.Operation), code, args, buf)
-}
-
-func bufArgs(p []byte, off int64, code uint64) [4]uint64 {
-	addr, n := core.Bytes(p)
-	if code == core.StoreAppend {
-		return [4]uint64{addr, n, 0, 0}
-	}
-	return [4]uint64{uint64(off), addr, n, 0}
+	return new(core.Operation).Call(core.Handle(fd.Sysfd), code, args, bytes, buf)
 }
 
 // Read implements io.Reader.
@@ -148,7 +136,7 @@ func (fd *FD) Read(p []byte) (int, error) {
 	}
 	fd.posMu.Lock()
 	defer fd.posMu.Unlock()
-	n, _, err := fd.submit(&fd.rop, core.StoreRead, bufArgs(p, fd.pos, core.StoreRead), p)
+	n, err := fd.rop.Read(core.Handle(fd.Sysfd), fd.pos, p)
 	fd.pos += n
 	return int(n), fd.eofError(int(n), err)
 }
@@ -162,7 +150,7 @@ func (fd *FD) Pread(p []byte, off int64) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	n, _, err := fd.submit(new(core.Operation), core.StoreRead, bufArgs(p, off, core.StoreRead), p)
+	n, err := new(core.Operation).Read(core.Handle(fd.Sysfd), off, p)
 	return int(n), fd.eofError(int(n), err)
 }
 
@@ -175,18 +163,16 @@ func (fd *FD) Write(p []byte) (int, error) {
 	fd.posMu.Lock()
 	defer fd.posMu.Unlock()
 	if fd.Append {
-		at, _, err := fd.submit(&fd.wop, core.StoreAppend, bufArgs(p, 0, core.StoreAppend), p)
+		at, err := fd.wop.Append(core.Handle(fd.Sysfd), p)
 		if err != nil {
 			return 0, err
 		}
 		fd.pos = at + int64(len(p))
 		return len(p), nil
 	}
-	if _, _, err := fd.submit(&fd.wop, core.StoreWrite, bufArgs(p, fd.pos, core.StoreWrite), p); err != nil {
-		return 0, err
-	}
-	fd.pos += int64(len(p))
-	return len(p), nil
+	n, err := fd.wop.Write(core.Handle(fd.Sysfd), fd.pos, p)
+	fd.pos += int64(n)
+	return n, err
 }
 
 // Pwrite wraps the store write at offset off.
@@ -195,10 +181,7 @@ func (fd *FD) Pwrite(p []byte, off int64) (int, error) {
 		return 0, err
 	}
 	defer fd.decref()
-	if _, _, err := fd.submit(new(core.Operation), core.StoreWrite, bufArgs(p, off, core.StoreWrite), p); err != nil {
-		return 0, err
-	}
-	return len(p), nil
+	return new(core.Operation).Write(core.Handle(fd.Sysfd), off, p)
 }
 
 // Seek moves the position of Read and Write. size gives the length of

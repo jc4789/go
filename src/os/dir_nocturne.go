@@ -61,10 +61,10 @@ func (d *dirInfo) fill(pfd *poll.FD) error {
 		d.buf = make(core.Frame, syscall.Getpagesize()/8)
 	}
 	for {
-		after, afterBytes := core.Str(d.after)
 		raw := unsafe.Slice((*byte)(unsafe.Pointer(&d.buf[0])), len(d.buf)*8)
 		buf, bytes := core.Bytes(raw)
-		n, info, err := pfd.Submit(core.StoreList, [4]uint64{after, afterBytes, buf, bytes}, raw)
+		args := core.StoreListArgs{After: core.MakeText(d.after), Buffer: buf, Bytes: bytes}
+		n, info, err := pfd.Call(core.StoreList, unsafe.Pointer(&args), unsafe.Sizeof(args), raw)
 		if err != nil {
 			return err
 		}
