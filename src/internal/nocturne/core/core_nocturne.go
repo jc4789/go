@@ -6,6 +6,7 @@ package core
 
 import (
 	"errors"
+	"internal/abi"
 	"internal/oserror"
 	"internal/strconv"
 	"runtime"
@@ -223,6 +224,9 @@ type Head struct {
 // Slice は struct n_frame_slice：頭からの位置と要素の数。
 type Slice struct{ At, Count uint64 }
 
+// List は struct n_frame_list：後ろに欄が増える構造体の並びの、頭からの位置、件数、書いた側の一件の大きさ。
+type List struct{ At, Count, ElementBytes uint64 }
+
 // Frames は struct n_frames。
 type Frames struct {
 	params      unsafe.Pointer
@@ -296,6 +300,17 @@ func (f Frame) Text(s Slice) string {
 // Element は、中身の並び s の i 番目の要素（一つ element byte）の番地。s は SliceFits で確かめてあること。
 func (f Frame) Element(s Slice, i int, element uintptr) unsafe.Pointer {
 	return unsafe.Add(unsafe.Pointer(&f[0]), uintptr(s.At)+uintptr(i)*element)
+}
+
+// Item は、中身の並び l の i 番目を、大きさ size の構造体 out へ写す（n_frame_item）。その件に無い欄は 0。件が無いか中身に収まら
+// なければ false で、out は全部 0。
+func (f Frame) Item(l List, i uint64, out unsafe.Pointer, size uintptr) bool {
+	// 受ける所はヒープに置く：番地を渡した後にゴルーチンのスタックが移っても変わらない。
+	item := abi.Escape(make([]uint64, size/8))
+	ok := uint8(RawCall(_n_frame_item, f.at(), l.At, l.Count, l.ElementBytes, i, Ptr(&item[0]), uint64(size))[0]) != 0
+	runtime.KeepAlive(f)
+	copy(unsafe.Slice((*uint64)(out), len(item)), item)
+	return ok
 }
 
 // Handles は添付のハンドル。

@@ -14,7 +14,7 @@ import (
 // interface の番号は adapter の id（1 から、起動の間変わらない。loopback は 1）で、名前はその番号の字（IPv6 の住所の
 // zone と同じ）。adapter と住所は、網の級の問い "adapters" と "addresses" の記録の並び。
 
-// netRecords は、網の級の問い name（スキーマ schema）の答えの、一つ T の記録の並び。
+// netRecords は、並びを答える網の級の問い name（スキーマ schema、中身は struct n_frame_list 一つ）の、全部の件。
 func netRecords[T any](name string, schema core.Schema) ([]T, error) {
 	net, err := netClass()
 	if err != nil {
@@ -27,8 +27,17 @@ func netRecords[T any](name string, schema core.Schema) ([]T, error) {
 	if !f.Is(schema) {
 		return nil, core.ErrCorrupt
 	}
-	p, n := f.Records(unsafe.Sizeof(*new(T)))
-	return append([]T(nil), unsafe.Slice((*T)(p), n)...), nil
+	var list core.List
+	f.Read(unsafe.Pointer(&list), unsafe.Sizeof(list))
+	var records []T
+	for i := uint64(0); i < list.Count; i++ {
+		var r T
+		if !f.Item(list, i, unsafe.Pointer(&r), unsafe.Sizeof(r)) {
+			return nil, core.ErrCorrupt
+		}
+		records = append(records, r)
+	}
+	return records, nil
 }
 
 func interfaceTable(ifindex int) ([]Interface, error) {

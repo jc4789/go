@@ -141,8 +141,8 @@ const (
 // TCPStatusInfo は struct n_net_tcp_status。
 type TCPStatusInfo struct {
 	State, Reason, MSS, Cwnd, SendWindow, Stalled uint64
-	SRTTNs, RTTVarNs                             uint64
-	Unsent, InFlight, Readable, Retransmits      uint64
+	SRTTNs, RTTVarNs                              uint64
+	Unsent, InFlight, Readable, Retransmits       uint64
 }
 
 // TCPOptionsInfo は struct n_net_tcp_options、TCPOptionsRequest は struct n_net_tcp_options_request。
@@ -196,8 +196,8 @@ type NetJoin struct {
 
 // 網の級の問い（記録の並び）。
 var (
-	NetAdaptersSchema  = Schema{0xa4967bf3f895fe5a, 0x756079c6103b3cd0}
-	NetAddressesSchema = Schema{0x42477ae350b67dda, 0x37def98adb7f65e1}
+	NetAdaptersSchema  = Schema{0x205f0585889c42db, 0x33c85e01a678e96b}
+	NetAddressesSchema = Schema{0x77de358779f220ba, 0xeaae7248236577b2}
 )
 
 // NetAdapter は struct n_net_adapter、NetAddress は struct n_net_address。

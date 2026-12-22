@@ -83,7 +83,7 @@ func (h Handle) ReceiveFrame() (Frame, error) {
 var (
 	CommandStartSchema     = Schema{0x5a7e3c91d42b8103, 0x9c41f20e67a83d51}
 	CommandTextSchema      = Schema{0x6b8f4da2e53c9214, 0xad52031f78b94e62}
-	CommandTableSchema     = Schema{0x7c905eb3f64da325, 0xbe63142089ca5f73}
+	CommandTableSchema     = Schema{0x3adabfc3450d7da8, 0x4e927173ddca2b4e}
 	CommandErrorSchema     = Schema{0x8da16fc4075eb436, 0xcf7425319adb6084}
 	CommandClearSchema     = Schema{0x9eb270d5186fc547, 0xd0853642abec7195}
 	CommandInputSchema     = Schema{0xafc381e62970d658, 0xe1964753bcfd82a6}
@@ -151,10 +151,10 @@ type CommandCell struct {
 	Flags  uint64
 }
 
-// CommandTable は struct n_command_table（48 byte）。
+// CommandTable は struct n_command_table（64 byte）。
 type CommandTable struct {
-	Columns  Slice
-	Cells    Slice
+	Columns  List
+	Cells    List
 	RowCount uint64
 	Flags    uint64
 }
@@ -190,8 +190,8 @@ const (
 	_ = uint(32 - unsafe.Sizeof(CommandColumn{}))
 	_ = uint(unsafe.Sizeof(CommandCell{}) - 40)
 	_ = uint(40 - unsafe.Sizeof(CommandCell{}))
-	_ = uint(unsafe.Sizeof(CommandTable{}) - 48)
-	_ = uint(48 - unsafe.Sizeof(CommandTable{}))
+	_ = uint(unsafe.Sizeof(CommandTable{}) - 64)
+	_ = uint(64 - unsafe.Sizeof(CommandTable{}))
 	_ = uint(unsafe.Sizeof(CommandError{}) - 24)
 	_ = uint(24 - unsafe.Sizeof(CommandError{}))
 	_ = uint(unsafe.Sizeof(CommandInput{}) - 32)
@@ -310,23 +310,25 @@ func DecodeCommandFrame(f Frame) (data []byte, isErr bool, isDone bool) {
 	case f.Is(CommandTableSchema) && pn >= unsafe.Sizeof(CommandTable{}):
 		var tbl CommandTable
 		f.Read(unsafe.Pointer(&tbl), unsafe.Sizeof(tbl))
-		if tbl.Columns.Count == 0 || tbl.RowCount == 0 ||
-			!f.SliceFits(tbl.Columns, unsafe.Sizeof(CommandColumn{})) ||
-			!f.SliceFits(tbl.Cells, unsafe.Sizeof(CommandCell{})) {
+		if tbl.Columns.Count == 0 {
 			return nil, false, false
 		}
 		ncols := tbl.Columns.Count
+		rows := min(tbl.RowCount, tbl.Cells.Count/ncols)
+		if rows == 0 {
+			return nil, false, false
+		}
 		var out []byte
-		for r := uint64(0); r < tbl.RowCount; r++ {
+		for r := uint64(0); r < rows; r++ {
 			for c := uint64(0); c < ncols; c++ {
 				if c > 0 {
 					out = append(out, '\t')
 				}
-				idx := r*ncols + c
-				if idx < tbl.Cells.Count {
-					cell := (*CommandCell)(f.Element(tbl.Cells, int(idx), unsafe.Sizeof(CommandCell{})))
-					out = append(out, f.Text(cell.Text)...)
+				var cell CommandCell
+				if !f.Item(tbl.Cells, r*ncols+c, unsafe.Pointer(&cell), unsafe.Sizeof(cell)) {
+					return nil, false, false
 				}
+				out = append(out, f.Text(cell.Text)...)
 			}
 			out = append(out, '\n')
 		}
