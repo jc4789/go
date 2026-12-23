@@ -228,10 +228,6 @@ func StartupCommand() (CommandStartup, bool) {
 	if f == nil || !f.Is(CommandStartSchema) {
 		return CommandStartup{}, false
 	}
-	_, n := f.payload()
-	if n < unsafe.Sizeof(CommandStart{}) {
-		return CommandStartup{}, false
-	}
 	var st CommandStart
 	f.Read(unsafe.Pointer(&st), unsafe.Sizeof(st))
 	hs := s.Handles()
@@ -266,11 +262,10 @@ func DecodeCommandFrame(f Frame) (data []byte, isErr bool, isDone bool) {
 	if !f.Fits() {
 		return nil, false, false
 	}
-	_, pn := f.payload()
 	switch {
 	case f.Is(CommandDoneSchema):
 		return nil, false, true
-	case f.Is(CommandTextSchema) && pn >= unsafe.Sizeof(CommandText{}):
+	case f.Is(CommandTextSchema):
 		var t CommandText
 		f.Read(unsafe.Pointer(&t), unsafe.Sizeof(t))
 		isErr = (t.Flags & CommandTextError) != 0
@@ -285,7 +280,7 @@ func DecodeCommandFrame(f Frame) (data []byte, isErr bool, isDone bool) {
 			out = append(out, '\n')
 		}
 		return out, isErr, false
-	case f.Is(CommandErrorSchema) && pn >= unsafe.Sizeof(CommandError{}):
+	case f.Is(CommandErrorSchema):
 		var e CommandError
 		f.Read(unsafe.Pointer(&e), unsafe.Sizeof(e))
 		s := f.Text(e.Message)
@@ -296,7 +291,7 @@ func DecodeCommandFrame(f Frame) (data []byte, isErr bool, isDone bool) {
 			out = append(out, '\n')
 		}
 		return out, true, false
-	case f.Is(CommandInputSchema) && pn >= unsafe.Sizeof(CommandInput{}):
+	case f.Is(CommandInputSchema):
 		var in CommandInput
 		f.Read(unsafe.Pointer(&in), unsafe.Sizeof(in))
 		s := f.Text(in.Line)
@@ -307,7 +302,7 @@ func DecodeCommandFrame(f Frame) (data []byte, isErr bool, isDone bool) {
 			out = append(out, '\n')
 		}
 		return out, false, false
-	case f.Is(CommandTableSchema) && pn >= unsafe.Sizeof(CommandTable{}):
+	case f.Is(CommandTableSchema):
 		var tbl CommandTable
 		f.Read(unsafe.Pointer(&tbl), unsafe.Sizeof(tbl))
 		if tbl.Columns.Count == 0 {

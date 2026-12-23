@@ -151,7 +151,7 @@ type StoreChild struct {
 }
 
 // StoreListArgs は struct n_store_list、StoreTransferArgs は struct n_store_read と struct n_store_write、StoreAppendArgs は
-// struct n_store_append。
+// struct n_store_append、StoreLockArgs は struct n_store_lock、StoreUnlockArgs は struct n_store_unlock。
 type StoreListArgs struct {
 	After         Text
 	Buffer, Bytes uint64
@@ -163,6 +163,16 @@ type StoreTransferArgs struct {
 
 type StoreAppendArgs struct {
 	Data, Bytes uint64
+}
+
+type StoreLockArgs struct {
+	Offset, Length uint64 // Length は 1 以上か StoreWhole
+	Shared         uint64 // 1：共有、0：排他
+	Wait           uint64 // 1：取れるまで待つ
+}
+
+type StoreUnlockArgs struct {
+	Offset, Length uint64 // StoreLock と同じ範囲
 }
 
 // runtimeStart は、ハンドル h の型の操作 code を引数の構造体 args（bytes byte）で始め、終わるまで待って、その result と info を

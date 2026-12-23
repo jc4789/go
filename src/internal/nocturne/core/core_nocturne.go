@@ -197,8 +197,8 @@ func (h Handle) Access() (uint64, error) {
 	return t.Access, err
 }
 
-// QueryInto は、問い name の答え（スキーマ schema）の中身を、大きさ size の構造体 out へ写す。答えの中身が短ければ後ろは 0
-// （欄は足すことでだけ広がる）。答えの NFrame も返す（中身の字の並びを読むため）。
+// QueryInto は、問い name の答え（スキーマ schema）の中身の構造体を、大きさ size の構造体 out へ写す。答えた側の構造体に無い欄は
+// 0。答えの NFrame も返す（中身の字の並びを読むため）。
 func (h Handle) QueryInto(name string, schema Schema, out unsafe.Pointer, size uintptr) (Frame, error) {
 	f, err := h.Query(name)
 	if err != nil {
@@ -244,8 +244,7 @@ func (f *Frames) set(params, answer Frame) {
 	}
 }
 
-// Frame は、8 byte に揃えた NFrame の置き場。頭と中身と添付を確かめて読むのは中核のライブラリーの関数で、ここは頭の欄を
-// 自分で解釈しない（core/frame.h の冒頭の注釈）。
+// Frame は、8 byte に揃えた NFrame の置き場。境界と字と並びを確かめるのは、中核のライブラリーの関数で行う。
 type Frame []uint64
 
 func (f Frame) at() uint64 {
@@ -270,9 +269,13 @@ func (f Frame) payload() (unsafe.Pointer, uintptr) {
 	return p, min(uintptr(h.PayloadBytes), avail)
 }
 
-// Read は、確かめた NFrame の中身を、大きさ size の構造体 out へ写す。短い中身の後ろは 0。
+// Read は、確かめた NFrame の中身の先頭の構造体を、大きさ size の構造体 out へ写す。書いた側の構造体に無い欄は 0。
 func (f Frame) Read(out unsafe.Pointer, size uintptr) {
 	p, n := f.payload()
+	// RecordBytes の無い短い頭では、中身の全部が構造体。
+	if h := (*Head)(unsafe.Pointer(&f[0])); h.HeaderBytes >= uint64(unsafe.Sizeof(Head{})) {
+		n = min(n, uintptr(h.RecordBytes))
+	}
 	dst := unsafe.Slice((*byte)(out), size)
 	clear(dst)
 	copy(dst, unsafe.Slice((*byte)(p), n))

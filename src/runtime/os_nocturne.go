@@ -179,8 +179,7 @@ func ntext(s string) (ptr, n uint64) {
 	return uint64(uintptr(unsafe.Pointer(unsafe.StringData(s)))), uint64(len(s))
 }
 
-// NFrame（core/frame.h）の頭を作り、受けた NFrame を確かめて読むのは中核のライブラリーの関数で、runtime は頭の欄を
-// 自分で解釈しない（core/frame.h の冒頭の注釈）。
+// NFrame（core/frame.h）の頭を作るのと、受けた NFrame の境界と字を確かめるのは、中核のライブラリーの関数で行う。
 
 // nframeHead は、中身 payload byte（先頭の record byte が構造体）と添付 handles 個を持つ NFrame の頭（n_frame_head。結果は構造体なので、
 // 置き場の番地を隠れた最初の引数で渡す：§0 の構造体の規則 3）。
@@ -193,16 +192,22 @@ func nframeHead(schema nschema, record, payload, handles uint64) (head nframe) {
 	return head
 }
 
-// nframeOpen は、bytes byte の置き場 buf にある答えの NFrame がスキーマ schema の物として収まっていれば、その中身の先頭を
-// 返す。
-//
-//go:nosplit
-func nframeOpen(buf unsafe.Pointer, bytes uintptr, schema nschema) unsafe.Pointer {
+// nframeRead は、bytes byte の置き場 buf にある NFrame がスキーマ schema の物として収まっていれば、中身の先頭の構造体を大きさ size の
+// out へ写して真を返す。書いた側の構造体に無い欄は 0。
+func nframeRead(buf unsafe.Pointer, bytes uintptr, schema nschema, out unsafe.Pointer, size uintptr) bool {
 	if uint8(ncall2(_n_frame_fits, uint64(uintptr(buf)), uint64(bytes))) == 0 ||
 		uint8(ncall3(_n_frame_is, uint64(uintptr(buf)), schema.lo, schema.hi)) == 0 {
-		return nil
+		return false
 	}
-	return unsafe.Pointer(uintptr(ncall1(_n_frame_payload, uint64(uintptr(buf)))))
+	head := (*nframe)(buf)
+	record := head.payloadBytes // recordBytes の無い短い頭では、中身の全部が構造体
+	if head.headerBytes >= uint64(unsafe.Sizeof(nframe{})) {
+		record = min(record, head.recordBytes)
+	}
+	payload := unsafe.Pointer(uintptr(ncall1(_n_frame_payload, uint64(uintptr(buf)))))
+	memclrNoHeapPointers(out, size)
+	memmove(out, payload, min(size, uintptr(record)))
+	return true
 }
 
 // nframeSlice は struct n_frame_slice。
@@ -219,14 +224,14 @@ func nframeText(frame unsafe.Pointer, s nframeSlice) string {
 	return string(unsafe.Slice((*byte)(unsafe.Pointer(uintptr(c.rets[0]))), c.rets[1]))
 }
 
-// nocturneQuery は、ハンドル h の問い name の答え（スキーマ schema の NFrame）を buf に受け、中身の先頭を返す。答えが
-// 無いか形が違えば nil。中身の構造体の欄は足すことでだけ広がるので、読む側は自分の知る大きさを payload の大きさと比べる。
-func nocturneQuery(h int64, name string, schema nschema, buf unsafe.Pointer, bytes uintptr) unsafe.Pointer {
+// nocturneQuery は、ハンドル h の問い name の答え（スキーマ schema の NFrame）を bytes byte の置き場 buf に受け、中身の先頭の構造体を
+// 大きさ size の out へ写す（nframeRead）。答えが無いか形が違えば偽。
+func nocturneQuery(h int64, name string, schema nschema, buf unsafe.Pointer, bytes uintptr, out unsafe.Pointer, size uintptr) bool {
 	p, n := ntext(name)
 	if int64(ncall5(_n_handle_query, uint64(h), p, n, uint64(uintptr(buf)), uint64(bytes))) < 0 {
-		return nil
+		return false
 	}
-	return nframeOpen(buf, bytes, schema)
+	return nframeRead(buf, bytes, schema, out, size)
 }
 
 // nqueryBuf は、問いの答えを受ける置き場。
@@ -235,17 +240,10 @@ type nqueryBuf struct {
 	payload [512]byte
 }
 
-// nocturneQueryInto は、答えの中身を out（大きさ bytes の構造体）へ写す。答えの中身が短ければ後ろは 0。
-func nocturneQueryInto(h int64, name string, schema nschema, out unsafe.Pointer, bytes uintptr) bool {
+// nocturneQueryInto は、中身の字を使わない問いの nocturneQuery。
+func nocturneQueryInto(h int64, name string, schema nschema, out unsafe.Pointer, size uintptr) bool {
 	var buf nqueryBuf
-	payload := nocturneQuery(h, name, schema, unsafe.Pointer(&buf), unsafe.Sizeof(buf))
-	if payload == nil {
-		return false
-	}
-	avail := uintptr(unsafe.Pointer(&buf)) + unsafe.Sizeof(buf) - uintptr(payload)
-	memclrNoHeapPointers(out, bytes)
-	memmove(out, payload, min(bytes, uintptr(buf.head.payloadBytes), avail))
-	return true
+	return nocturneQuery(h, name, schema, unsafe.Pointer(&buf), unsafe.Sizeof(buf), out, size)
 }
 
 // ---- 時計 ----
@@ -501,15 +499,14 @@ func goenvs() {
 		return
 	}
 	argslice = []string{nocturneNodePath(s.program)}
-	if s.frame == 0 || s.frameBytes < uint64(unsafe.Sizeof(nframe{})) {
+	if s.frame == 0 {
 		return
 	}
 	frame := unsafe.Pointer(s.frame)
-	payload := nframeOpen(frame, uintptr(s.frameBytes), nocturneCommandStartSchema)
-	if payload == nil || (*nframe)(frame).payloadBytes < uint64(unsafe.Sizeof(ncommandStart{})) {
+	var cs ncommandStart
+	if !nframeRead(frame, uintptr(s.frameBytes), nocturneCommandStartSchema, unsafe.Pointer(&cs), unsafe.Sizeof(cs)) {
 		return
 	}
-	cs := (*ncommandStart)(payload)
 	nocturneCmdOut = nocturneAttached(s, cs.out)
 	if cs.args.count == 0 {
 		return
@@ -546,11 +543,12 @@ func nocturneNodePath(h int64) string {
 		head    nframe
 		payload [4096]byte
 	}
-	payload := nocturneQuery(h, "path", nocturneStorePathSchema, unsafe.Pointer(&buf), unsafe.Sizeof(buf))
-	if payload == nil || buf.head.payloadBytes < uint64(unsafe.Sizeof(nframeSlice{})) {
+	var path nframeSlice
+	if !nocturneQuery(h, "path", nocturneStorePathSchema, unsafe.Pointer(&buf), unsafe.Sizeof(buf),
+		unsafe.Pointer(&path), unsafe.Sizeof(path)) {
 		return ""
 	}
-	return nframeText(unsafe.Pointer(&buf), *(*nframeSlice)(payload))
+	return nframeText(unsafe.Pointer(&buf), path)
 }
 
 //go:nosplit
