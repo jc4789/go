@@ -163,14 +163,21 @@ func Create(typ string, job Handle, params, answer Frame) (Handle, error) {
 	return out, err
 }
 
-// Query は、問い name の答えの NFrame を返す（置き場は答えの大きさまで広げる）。
+// Query は、問い name の答えの NFrame を返す（置き場は答えの大きさまで広げる）。字の入らない答えは、頭だけが書かれ、頭が要る大きさを
+// 言う。
 func (h Handle) Query(name string) (Frame, error) {
 	buf := make(Frame, 64)
 	p, n := Str(name)
 	for {
 		size, err := Result(Call(_n_handle_query, uint64(h), p, n, uint64(uintptr(unsafe.Pointer(&buf[0]))),
 			uint64(len(buf))*8))
-		if err != nil {
+		if err == ErrTooLarge {
+			head := (*Head)(unsafe.Pointer(&buf[0]))
+			size = head.HeaderBytes + head.PayloadBytes + head.HandleCount*8
+			if size <= uint64(len(buf))*8 {
+				return nil, ErrCorrupt
+			}
+		} else if err != nil {
 			return nil, err
 		}
 		if size <= uint64(len(buf))*8 {
@@ -204,10 +211,9 @@ func (h Handle) QueryInto(name string, schema Schema, out unsafe.Pointer, size u
 	if err != nil {
 		return nil, err
 	}
-	if !f.Is(schema) {
+	if !f.Read(schema, out, size) {
 		return nil, ErrCorrupt
 	}
-	f.Read(out, size)
 	return f, nil
 }
 
@@ -269,16 +275,18 @@ func (f Frame) payload() (unsafe.Pointer, uintptr) {
 	return p, min(uintptr(h.PayloadBytes), avail)
 }
 
-// Read は、確かめた NFrame の中身の先頭の構造体を、大きさ size の構造体 out へ写す。書いた側の構造体に無い欄は 0。
-func (f Frame) Read(out unsafe.Pointer, size uintptr) {
-	p, n := f.payload()
-	// RecordBytes の無い短い頭では、中身の全部が構造体。
-	if h := (*Head)(unsafe.Pointer(&f[0])); h.HeaderBytes >= uint64(unsafe.Sizeof(Head{})) {
-		n = min(n, uintptr(h.RecordBytes))
+// Read は、NFrame がスキーマ schema の物として収まっていれば、中身の先頭の構造体を大きさ size の out へ写して真を返す（n_frame_read）。
+// 書いた側の構造体に無い欄は 0。out は呼んだゴルーチンのスタックの上でもよい（番地を取ってから呼び終えるまで、スタックは動かない）。
+//
+//go:nosplit
+func (f Frame) Read(schema Schema, out unsafe.Pointer, size uintptr) bool {
+	if len(f) == 0 {
+		return false
 	}
-	dst := unsafe.Slice((*byte)(out), size)
-	clear(dst)
-	copy(dst, unsafe.Slice((*byte)(p), n))
+	call := frame{fn: _n_frame_read, ints: [6]uint64{uint64(uintptr(unsafe.Pointer(&f[0]))), uint64(len(f)) * 8,
+		schema.Lo, schema.Hi, uint64(uintptr(out)), uint64(size)}}
+	rawCallFrame(&call)
+	return int64(call.rets[0]) >= 0
 }
 
 // Records は、中身を、一つ size byte の記録の並びとして返す（中身の数 / size 個）。

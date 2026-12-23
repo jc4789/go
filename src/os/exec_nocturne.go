@@ -147,14 +147,9 @@ func relayCommandOutput(rx core.Handle, outDst, errDst *relayTarget, done chan s
 			fr.CloseHandles()
 			continue
 		}
-		isErr := false
-		if fr.Is(core.CommandErrorSchema) {
-			isErr = true
-		} else if fr.Is(core.CommandTextSchema) {
-			var ct core.CommandText
-			fr.Read(unsafe.Pointer(&ct), unsafe.Sizeof(ct))
-			isErr = (ct.Flags & core.CommandTextError) != 0
-		}
+		var ct core.CommandText
+		isErr := fr.Is(core.CommandErrorSchema) ||
+			fr.Read(core.CommandTextSchema, unsafe.Pointer(&ct), unsafe.Sizeof(ct)) && ct.Flags&core.CommandTextError != 0
 		if isErr {
 			errDst.deliver(fr)
 		} else {

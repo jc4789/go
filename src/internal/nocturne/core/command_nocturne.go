@@ -225,11 +225,10 @@ func StartupCommand() (CommandStartup, bool) {
 		return CommandStartup{}, false
 	}
 	f := s.Frame()
-	if f == nil || !f.Is(CommandStartSchema) {
+	var st CommandStart
+	if !f.Read(CommandStartSchema, unsafe.Pointer(&st), unsafe.Sizeof(st)) {
 		return CommandStartup{}, false
 	}
-	var st CommandStart
-	f.Read(unsafe.Pointer(&st), unsafe.Sizeof(st))
 	hs := s.Handles()
 	return CommandStartup{
 		Flags:   st.Flags,
@@ -259,15 +258,14 @@ func BuildCommandDone(status int64) Frame {
 
 // DecodeCommandFrame はコマンドチャンネルから受け取った NFrame をバイト列と種別へ展開する。
 func DecodeCommandFrame(f Frame) (data []byte, isErr bool, isDone bool) {
-	if !f.Fits() {
-		return nil, false, false
-	}
+	var t CommandText
+	var e CommandError
+	var in CommandInput
+	var tbl CommandTable
 	switch {
 	case f.Is(CommandDoneSchema):
 		return nil, false, true
-	case f.Is(CommandTextSchema):
-		var t CommandText
-		f.Read(unsafe.Pointer(&t), unsafe.Sizeof(t))
+	case f.Read(CommandTextSchema, unsafe.Pointer(&t), unsafe.Sizeof(t)):
 		isErr = (t.Flags & CommandTextError) != 0
 		s := f.Text(t.Text)
 		addNL := (t.Flags & CommandTextNoNewline) == 0
@@ -280,9 +278,7 @@ func DecodeCommandFrame(f Frame) (data []byte, isErr bool, isDone bool) {
 			out = append(out, '\n')
 		}
 		return out, isErr, false
-	case f.Is(CommandErrorSchema):
-		var e CommandError
-		f.Read(unsafe.Pointer(&e), unsafe.Sizeof(e))
+	case f.Read(CommandErrorSchema, unsafe.Pointer(&e), unsafe.Sizeof(e)):
 		s := f.Text(e.Message)
 		addNL := len(s) == 0 || s[len(s)-1] != '\n'
 		out := make([]byte, len(s), len(s)+1)
@@ -291,9 +287,7 @@ func DecodeCommandFrame(f Frame) (data []byte, isErr bool, isDone bool) {
 			out = append(out, '\n')
 		}
 		return out, true, false
-	case f.Is(CommandInputSchema):
-		var in CommandInput
-		f.Read(unsafe.Pointer(&in), unsafe.Sizeof(in))
+	case f.Read(CommandInputSchema, unsafe.Pointer(&in), unsafe.Sizeof(in)):
 		s := f.Text(in.Line)
 		addNL := len(s) == 0 || s[len(s)-1] != '\n'
 		out := make([]byte, len(s), len(s)+1)
@@ -302,9 +296,7 @@ func DecodeCommandFrame(f Frame) (data []byte, isErr bool, isDone bool) {
 			out = append(out, '\n')
 		}
 		return out, false, false
-	case f.Is(CommandTableSchema):
-		var tbl CommandTable
-		f.Read(unsafe.Pointer(&tbl), unsafe.Sizeof(tbl))
+	case f.Read(CommandTableSchema, unsafe.Pointer(&tbl), unsafe.Sizeof(tbl)):
 		if tbl.Columns.Count == 0 {
 			return nil, false, false
 		}

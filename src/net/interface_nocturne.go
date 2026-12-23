@@ -24,11 +24,10 @@ func netRecords[T any](name string, schema core.Schema) ([]T, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !f.Is(schema) {
+	var list core.List
+	if !f.Read(schema, unsafe.Pointer(&list), unsafe.Sizeof(list)) {
 		return nil, core.ErrCorrupt
 	}
-	var list core.List
-	f.Read(unsafe.Pointer(&list), unsafe.Sizeof(list))
 	var records []T
 	for i := uint64(0); i < list.Count; i++ {
 		var r T

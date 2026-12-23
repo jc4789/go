@@ -44,9 +44,7 @@ import (
 //go:cgo_import_dynamic runtime._n_cq_create n_cq_create "core" "fn(i64,i64,ptr)->i64"
 //go:cgo_import_dynamic runtime._n_cq_wait n_cq_wait "core" "fn(i64,ptr,i64,i64,i64)->i64"
 //go:cgo_import_dynamic runtime._n_frame_head n_frame_head "core" "fn(aggdata<16.8>,i64,i64,i64)->aggdata<64.8>"
-//go:cgo_import_dynamic runtime._n_frame_is n_frame_is "core" "fn(ptr,aggdata<16.8>)->bool"
-//go:cgo_import_dynamic runtime._n_frame_fits n_frame_fits "core" "fn(ptr,i64)->bool"
-//go:cgo_import_dynamic runtime._n_frame_payload n_frame_payload "core" "fn(ptr)->ptr"
+//go:cgo_import_dynamic runtime._n_frame_read n_frame_read "core" "fn(ptr,i64,aggdata<16.8>,ptr,i64)->i64"
 //go:cgo_import_dynamic runtime._n_frame_slice_fits n_frame_slice_fits "core" "fn(ptr,aggdata<16.8>,i64)->bool"
 //go:cgo_import_dynamic runtime._n_frame_text n_frame_text "core" "fn(ptr,aggdata<16.8>)->aggdata<16.8>"
 //go:cgo_import_dynamic runtime._n_channel_send n_channel_send "core" "fn(i64,ptr,i64)->i64"
@@ -79,9 +77,7 @@ var (
 	_n_cq_create,
 	_n_cq_wait,
 	_n_frame_head,
-	_n_frame_is,
-	_n_frame_fits,
-	_n_frame_payload,
+	_n_frame_read,
 	_n_frame_slice_fits,
 	_n_frame_text,
 	_n_channel_send,
@@ -193,21 +189,12 @@ func nframeHead(schema nschema, record, payload, handles uint64) (head nframe) {
 }
 
 // nframeRead は、bytes byte の置き場 buf にある NFrame がスキーマ schema の物として収まっていれば、中身の先頭の構造体を大きさ size の
-// out へ写して真を返す。書いた側の構造体に無い欄は 0。
+// out へ写して真を返す（n_frame_read）。書いた側の構造体に無い欄は 0。
+//
+//go:nosplit
 func nframeRead(buf unsafe.Pointer, bytes uintptr, schema nschema, out unsafe.Pointer, size uintptr) bool {
-	if uint8(ncall2(_n_frame_fits, uint64(uintptr(buf)), uint64(bytes))) == 0 ||
-		uint8(ncall3(_n_frame_is, uint64(uintptr(buf)), schema.lo, schema.hi)) == 0 {
-		return false
-	}
-	head := (*nframe)(buf)
-	record := head.payloadBytes // recordBytes の無い短い頭では、中身の全部が構造体
-	if head.headerBytes >= uint64(unsafe.Sizeof(nframe{})) {
-		record = min(record, head.recordBytes)
-	}
-	payload := unsafe.Pointer(uintptr(ncall1(_n_frame_payload, uint64(uintptr(buf)))))
-	memclrNoHeapPointers(out, size)
-	memmove(out, payload, min(size, uintptr(record)))
-	return true
+	return int64(ncall6(_n_frame_read, uint64(uintptr(buf)), uint64(bytes), schema.lo, schema.hi,
+		uint64(uintptr(out)), uint64(size))) >= 0
 }
 
 // nframeSlice は struct n_frame_slice。
