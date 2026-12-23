@@ -218,7 +218,7 @@ type Schema struct{ Lo, Hi uint64 }
 
 // Head は struct n_frame。
 type Head struct {
-	Magic, HeaderBytes, SchemaLo, SchemaHi, PayloadBytes, HandleCount, CRC32C uint64
+	Magic, HeaderBytes, SchemaLo, SchemaHi, PayloadBytes, HandleCount, CRC32C, RecordBytes uint64
 }
 
 // Slice は struct n_frame_slice：頭からの位置と要素の数。
@@ -382,7 +382,7 @@ func (b *Builder) Finish(handles ...Handle) Frame {
 		b.words = append(b.words, uint64(h))
 	}
 	h := (*Head)(unsafe.Pointer(&b.words[0]))
-	RawCall(_n_frame_head, Ptr(h), b.schema.Lo, b.schema.Hi, payload, uint64(len(handles)))
+	RawCall(_n_frame_head, Ptr(h), b.schema.Lo, b.schema.Hi, uint64(b.fixed), payload, uint64(len(handles)))
 	return b.words
 }
 

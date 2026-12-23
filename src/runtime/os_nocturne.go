@@ -43,7 +43,7 @@ import (
 //go:cgo_import_dynamic runtime._n_random n_random "core" "fn(ptr,i64)->i64"
 //go:cgo_import_dynamic runtime._n_cq_create n_cq_create "core" "fn(i64,i64,ptr)->i64"
 //go:cgo_import_dynamic runtime._n_cq_wait n_cq_wait "core" "fn(i64,ptr,i64,i64,i64)->i64"
-//go:cgo_import_dynamic runtime._n_frame_head n_frame_head "core" "fn(aggdata<16.8>,i64,i64)->aggdata<56.8>"
+//go:cgo_import_dynamic runtime._n_frame_head n_frame_head "core" "fn(aggdata<16.8>,i64,i64,i64)->aggdata<64.8>"
 //go:cgo_import_dynamic runtime._n_frame_is n_frame_is "core" "fn(ptr,aggdata<16.8>)->bool"
 //go:cgo_import_dynamic runtime._n_frame_fits n_frame_fits "core" "fn(ptr,i64)->bool"
 //go:cgo_import_dynamic runtime._n_frame_payload n_frame_payload "core" "fn(ptr)->ptr"
@@ -122,7 +122,7 @@ const (
 
 // nframe は struct n_frame（core/frame.h）。
 type nframe struct {
-	magic, headerBytes, schemaLo, schemaHi, payloadBytes, handleCount, crc32c uint64
+	magic, headerBytes, schemaLo, schemaHi, payloadBytes, handleCount, crc32c, recordBytes uint64
 }
 
 // nschema は struct n_schema。
@@ -182,13 +182,13 @@ func ntext(s string) (ptr, n uint64) {
 // NFrame（core/frame.h）の頭を作り、受けた NFrame を確かめて読むのは中核のライブラリーの関数で、runtime は頭の欄を
 // 自分で解釈しない（core/frame.h の冒頭の注釈）。
 
-// nframeHead は、中身 payload byte と添付 handles 個を持つ NFrame の頭（n_frame_head。結果は 56 byte の構造体なので、
+// nframeHead は、中身 payload byte（先頭の record byte が構造体）と添付 handles 個を持つ NFrame の頭（n_frame_head。結果は構造体なので、
 // 置き場の番地を隠れた最初の引数で渡す：§0 の構造体の規則 3）。
 //
 //go:nosplit
-func nframeHead(schema nschema, payload, handles uint64) (head nframe) {
+func nframeHead(schema nschema, record, payload, handles uint64) (head nframe) {
 	c := ncall{fn: _n_frame_head}
-	c.ints = [6]uint64{uint64(uintptr(unsafe.Pointer(&head))), schema.lo, schema.hi, payload, handles}
+	c.ints = [6]uint64{uint64(uintptr(unsafe.Pointer(&head))), schema.lo, schema.hi, record, payload, handles}
 	nocturneRawCall(&c)
 	return head
 }
@@ -560,7 +560,7 @@ func exit(code int32) {
 			for !atomic.Cas(&nocturneOutBuf.lock, 0, 1) {
 				osyield()
 			}
-			nocturneDoneBuf.head = nframeHead(nocturneCommandDoneSchema, uint64(unsafe.Sizeof(ncommandDone{})), 0)
+			nocturneDoneBuf.head = nframeHead(nocturneCommandDoneSchema, uint64(unsafe.Sizeof(ncommandDone{})), uint64(unsafe.Sizeof(ncommandDone{})), 0)
 			nocturneDoneBuf.body = ncommandDone{status: int64(code), flags: 0}
 			nocturneChannelSendSync(nocturneCmdOut, unsafe.Pointer(&nocturneDoneBuf.head),
 				uint64(unsafe.Sizeof(nocturneDoneBuf)), nocturneAfter(50*1e6))
@@ -694,7 +694,7 @@ func nocturneWriteCommandOut(fd uintptr, p unsafe.Pointer, n int32) int32 {
 			memclrNoHeapPointers(unsafe.Pointer(&nocturneOutBuf.data[chunk]), uintptr(int(padded)-chunk))
 		}
 		payloadBytes := bodySize + padded
-		nocturneOutBuf.head = nframeHead(nocturneCommandTextSchema, payloadBytes, 0)
+		nocturneOutBuf.head = nframeHead(nocturneCommandTextSchema, bodySize, payloadBytes, 0)
 		nocturneOutBuf.body = ncommandText{flags: flags, text: nframeSlice{at: dataAt, count: uint64(chunk)}}
 		r := nocturneChannelSendSync(nocturneCmdOut, unsafe.Pointer(&nocturneOutBuf.head), headSize+payloadBytes, _N_CLOCK_NEVER)
 		if r < 0 {

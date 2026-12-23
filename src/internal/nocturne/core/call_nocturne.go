@@ -117,7 +117,7 @@ func TextOf(r [4]uint64) Text {
 //go:cgo_import_dynamic internal/nocturne/core._n_handle_open n_handle_open "core" "fn(i64,aggdata<16.8>,i64,ptr,ptr)->i64"
 //go:cgo_import_dynamic internal/nocturne/core._n_handle_call n_handle_call "core" "fn(i64,i64,ptr,i64)->i64"
 //go:cgo_import_dynamic internal/nocturne/core._n_object_create n_object_create "core" "fn(aggdata<16.8>,i64,ptr,ptr)->i64"
-//go:cgo_import_dynamic internal/nocturne/core._n_frame_head n_frame_head "core" "fn(aggdata<16.8>,i64,i64)->aggdata<56.8>"
+//go:cgo_import_dynamic internal/nocturne/core._n_frame_head n_frame_head "core" "fn(aggdata<16.8>,i64,i64,i64)->aggdata<64.8>"
 //go:cgo_import_dynamic internal/nocturne/core._n_frame_is n_frame_is "core" "fn(ptr,aggdata<16.8>)->bool"
 //go:cgo_import_dynamic internal/nocturne/core._n_frame_fits n_frame_fits "core" "fn(ptr,i64)->bool"
 //go:cgo_import_dynamic internal/nocturne/core._n_frame_payload n_frame_payload "core" "fn(ptr)->ptr"
