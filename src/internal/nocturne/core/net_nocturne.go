@@ -155,7 +155,8 @@ type TCPOptionsInfo struct {
 }
 
 type TCPOptionsRequest struct {
-	Set, Was *TCPOptionsInfo
+	Set, Was     *TCPOptionsInfo
+	OptionsBytes uint64
 }
 
 // NetSend は struct n_net_send、NetSendList は struct n_net_send_list。

@@ -30,14 +30,14 @@ func changeTCPOptions(fd *netFD, change func(*core.TCPOptionsInfo)) error {
 	var err error
 	if e := fd.pfd.RawControl(func(uintptr) {
 		var o core.TCPOptionsInfo
-		read := core.TCPOptionsRequest{Was: &o}
+		read := core.TCPOptionsRequest{Was: &o, OptionsBytes: uint64(unsafe.Sizeof(o))}
 		if _, err = fd.handle().Do(core.TCPOptions, unsafe.Pointer(&read), unsafe.Sizeof(read)); err != nil {
 			return
 		}
 		// 置く時の輪の大きさの 0 は変えない。
 		o.SendBytes, o.ReceiveBytes = 0, 0
 		change(&o)
-		set := core.TCPOptionsRequest{Set: &o}
+		set := core.TCPOptionsRequest{Set: &o, OptionsBytes: uint64(unsafe.Sizeof(o))}
 		_, err = fd.handle().Do(core.TCPOptions, unsafe.Pointer(&set), unsafe.Sizeof(set))
 	}); e != nil {
 		return e
