@@ -76,6 +76,12 @@ type StorePath struct {
 	Path Slice
 }
 
+// StoreVolume は struct n_store_volume の先頭の部分。
+type StoreVolume struct {
+	VolumeID      uint64
+	Label, Letter Slice
+}
+
 // Info は、ノードかファイル h の問い "info" の答えと、その NFrame（字の並びを読むため）。
 func (h Handle) Info() (StoreInfo, Frame, error) {
 	var info StoreInfo
@@ -96,14 +102,35 @@ func (info *StoreInfo) Has(f Frame, name string) bool {
 	return false
 }
 
-// Path は、h の表示の完全なパス（名前の無い物は空）。
+// Path は、h の表示の完全なパス。名前の無いファイルと、ドライブ文字の無いボリュームの物は空。
 func (h Handle) Path() (string, error) {
 	var p StorePath
 	f, err := h.QueryInto("path", StorePathSchema, unsafe.Pointer(&p), unsafe.Sizeof(p))
 	if err != nil {
 		return "", err
 	}
-	return f.Text(p.Path), nil
+	if path := f.Text(p.Path); path != "" {
+		return path, nil
+	}
+	info, f, err := h.Info()
+	if err != nil || f.Text(info.Type) == TypeFile {
+		return "", err
+	}
+	return h.rootPath()
+}
+
+// rootPath は、ボリュームの根 h のパス：そのボリュームのドライブ文字と ":\"。根は名前を持たないので、問い "path" の答えは空。
+func (h Handle) rootPath() (string, error) {
+	var v StoreVolume
+	f, err := h.QueryInto("volume", StoreVolumeSchema, unsafe.Pointer(&v), unsafe.Sizeof(v))
+	if err != nil {
+		return "", err
+	}
+	letter := f.Text(v.Letter)
+	if letter == "" {
+		return "", nil
+	}
+	return letter + `:\`, nil
 }
 
 // 操作。

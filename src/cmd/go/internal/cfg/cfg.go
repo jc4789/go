@@ -623,9 +623,6 @@ func findGOROOT(env string) string {
 			}
 		}
 	}
-	if runtime.GOOS == "nocturne" && isGOROOT(`C:\Programs\Go`) {
-		return `C:\Programs\Go`
-	}
 	return def
 }
 
