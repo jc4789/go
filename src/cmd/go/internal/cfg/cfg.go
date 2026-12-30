@@ -257,6 +257,11 @@ func SetGOROOT(goroot string, isTestGo bool) {
 		GOROOTsrc = ""
 	} else {
 		GOROOTbin = filepath.Join(goroot, "bin")
+		if runtime.GOOS == "nocturne" {
+			// A program is started from the node that holds it, so go and gofmt
+			// are in the program's own node, which is GOROOT.
+			GOROOTbin = goroot
+		}
 		GOROOTpkg = filepath.Join(goroot, "pkg")
 		GOROOTsrc = filepath.Join(goroot, "src")
 	}

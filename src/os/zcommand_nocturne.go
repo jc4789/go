@@ -11,7 +11,7 @@ import (
 
 // init は os/proc.go の init（Args = runtime_args()）の後に実行され、
 // 1. N_COMMAND_START_SCHEMA の in / out チャンネルから Stdin / Stdout / Stderr を構成し（GUI 起動時は安全なフォールバック）、
-// 2. Args[0] を起動ノード直下の実イメージパス（例：C:\Programs\Go\bin\go.NOS）へ補完する。
+// 2. Args[0] を起動ノード直下の実イメージパス（例：C:\Programs\Go\go.NOS）へ補完する。
 func init() {
 	if len(Args) > 0 {
 		if exe, err := executable(); err == nil && exe != "" {

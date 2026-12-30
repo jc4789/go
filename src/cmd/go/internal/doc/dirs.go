@@ -55,7 +55,7 @@ func goCmd() string {
 	if cfg.GOROOT == "" {
 		return "go"
 	}
-	return filepath.Join(cfg.GOROOT, "bin", "go")
+	return filepath.Join(cfg.GOROOTbin, "go")
 }
 
 // Reset puts the scan back at the beginning.

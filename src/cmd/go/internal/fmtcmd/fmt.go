@@ -105,7 +105,7 @@ func gofmtPath() string {
 		return gofmtPath
 	}
 
-	gofmtPath = filepath.Join(cfg.GOROOT, "bin", gofmt)
+	gofmtPath = filepath.Join(cfg.GOROOTbin, gofmt)
 	if _, err := os.Stat(gofmtPath); err == nil {
 		return gofmtPath
 	}
