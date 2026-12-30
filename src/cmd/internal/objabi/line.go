@@ -8,7 +8,6 @@ import (
 	"internal/buildcfg"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 )
 
@@ -47,7 +46,7 @@ func AbsFile(dir, file, rewrites string) string {
 	// Rewrite paths to match the slash convention of the target.
 	// This helps ensure that cross-compiled distributions remain
 	// bit-for-bit identical to natively compiled distributions.
-	if runtime.GOOS == "windows" {
+	if filepath.Separator == '\\' {
 		abs = strings.ReplaceAll(abs, `\`, "/")
 	}
 

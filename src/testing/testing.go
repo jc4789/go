@@ -2924,7 +2924,7 @@ func toOutputDir(path string) string {
 	// what to do, but even then path/filepath doesn't help.
 	// TODO: Worth doing better? Probably not, because we're here only
 	// under the management of go test.
-	if runtime.GOOS == "windows" && len(path) >= 2 {
+	if (runtime.GOOS == "windows" || runtime.GOOS == "nocturne") && len(path) >= 2 {
 		letter, colon := path[0], path[1]
 		if ('a' <= letter && letter <= 'z' || 'A' <= letter && letter <= 'Z') && colon == ':' {
 			// If path starts with a drive letter we're stuck with it regardless.

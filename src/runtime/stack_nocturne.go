@@ -79,7 +79,9 @@ func gosStart(newg *g) {
 		}
 		o.shadow, o.shadowBytes = p, need
 	}
-	top := alignDown(newg.sched.sp+goarch.PtrSize, 16)
+	// 入口の語は park に置く。普通のスタックには、gostartcall が置いた goexit の番地があり、ゴルーチンが始まる前に
+	// それを読む GC と、スタックを移す copystack がある。
+	top := alignDown(uintptr(unsafe.Pointer(&o.park))+unsafe.Sizeof(o.park), 16)
 	if r := int64(ncall5(_n_stack_prepare, uint64(uintptr(unsafe.Pointer(&o.point))), uint64(top),
 		uint64(o.shadow+o.shadowBytes-goarch.PtrSize), uint64(abi.FuncPCABI0(goexit)), 0)); r < 0 {
 		print("runtime: n_stack_prepare failed (result ", -r, ")\n")

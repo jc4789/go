@@ -7,7 +7,6 @@ package str
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 )
 
@@ -91,7 +90,7 @@ func TrimFilePathPrefix(s, prefix string) string {
 
 	trimmed := s[len(prefix):]
 	if len(trimmed) > 0 && os.IsPathSeparator(trimmed[0]) {
-		if runtime.GOOS == "windows" && prefix == filepath.VolumeName(prefix) && len(prefix) == 2 && prefix[1] == ':' {
+		if filepath.Separator == '\\' && prefix == filepath.VolumeName(prefix) && len(prefix) == 2 && prefix[1] == ':' {
 			// Joining a relative path to a bare Windows drive letter produces a path
 			// relative to the working directory on that drive, but the original path
 			// was absolute, not relative. Keep the leading path separator so that it

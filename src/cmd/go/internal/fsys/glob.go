@@ -7,7 +7,6 @@ package fsys
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 )
@@ -30,7 +29,7 @@ func Glob(pattern string) (matches []string, err error) {
 
 	dir, file := filepath.Split(pattern)
 	volumeLen := 0
-	if runtime.GOOS == "windows" {
+	if filepath.Separator == '\\' {
 		volumeLen, dir = cleanGlobPathWindows(dir)
 	} else {
 		dir = cleanGlobPath(dir)
@@ -171,7 +170,7 @@ func glob(dir, pattern string, matches []string) (m []string, e error) {
 // recognized by filepath.Match.
 func hasMeta(path string) bool {
 	magicChars := `*?[`
-	if runtime.GOOS != "windows" {
+	if filepath.Separator != '\\' {
 		magicChars = `*?[\`
 	}
 	return strings.ContainsAny(path, magicChars)
